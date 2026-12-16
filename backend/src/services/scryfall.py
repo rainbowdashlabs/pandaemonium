@@ -27,12 +27,13 @@ class ScryfallError(RuntimeError):
 class Scryfall:
     """
     The few Scryfall endpoints the card data jobs use. Requests to the API keep at least
-    `min_interval` seconds apart, since Scryfall allows searches only twice a second; after a 429
+    `min_interval` seconds apart, one a second by default: Scryfall allows searches only twice a
+    second and still throttles a long run at that pace; after a 429
     the client waits for the time its `Retry-After` header sets (else a minute) and tries again,
     at most `max_retries` times. Bulk files come from the download host, which has no such limit.
     """
 
-    def __init__(self, client: httpx.Client, min_interval: float = 0.5, max_retries: int = 3,
+    def __init__(self, client: httpx.Client, min_interval: float = 1.0, max_retries: int = 3,
                  sleep=time.sleep):
         self._client = client
         self._min_interval = min_interval
