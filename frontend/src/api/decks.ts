@@ -111,3 +111,28 @@ export function pullList(cards: DeckCard[]): { stops: PullStop[], missing: { nam
     for (const stop of ordered) stop.cards.sort((a, b) => a.name.localeCompare(b.name, 'de'))
     return {stops: ordered, missing}
 }
+
+export type CheckStatus = 'ok' | 'warn' | 'bad' | 'info'
+
+/** One finding of the analysis, with cards from the collection that would help. */
+export interface AnalysisCheck {
+    code: string
+    status: CheckStatus
+    params: Record<string, string | number>
+    suggestions: CardSummary[]
+}
+
+/** The numbers of a deck and its checks against the targets. */
+export interface Analysis {
+    curve: Record<string, number>
+    average_mana_value: number
+    lands: number
+    spells: number
+    roles: Record<string, number>
+    sources: Record<string, number>
+    pips: Record<string, number>
+    synergy: number | null
+    checks: AnalysisCheck[]
+}
+
+export const fetchAnalysis = (id: number) => request<Analysis>('GET', `/decks/${id}/analysis`)

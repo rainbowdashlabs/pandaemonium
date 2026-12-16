@@ -7,6 +7,7 @@ import {type Board, BOARDS, changeDeck, changeDeckCard, type Deck, type DeckCard
 import CardDetailModal from '../components/cards/CardDetailModal.vue'
 import SymbolText from '../components/cards/SymbolText.vue'
 import AddToDeckModal from '../components/decks/AddToDeckModal.vue'
+import DeckAnalysis from '../components/decks/DeckAnalysis.vue'
 import DeckListModals from '../components/decks/DeckListModals.vue'
 import OwnershipBadge from '../components/decks/OwnershipBadge.vue'
 import {i18n, t} from '../i18n'
@@ -24,6 +25,9 @@ const selected = ref<string | null>(null)
 const adding = ref(false)
 const listMode = ref<'import' | 'export' | 'pull' | null>(null)
 const editing = ref(false)
+const tab = ref('cards')
+const TABS = [{label: t('decks.tabCards'), value: 'cards', icon: 'i-lucide-list'},
+    {label: t('decks.tabAnalysis'), value: 'analysis', icon: 'i-lucide-chart-column'}]
 const form = ref({name: '', format: 'commander', description: '', mechanics: [] as string[]})
 
 const FORMAT_ITEMS = FORMATS.map((value): {label: string, value: string} => ({label: t(`formats.${value}`), value}))
@@ -191,9 +195,13 @@ onMounted(async () => {
         </template>
       </UAlert>
 
-      <p v-if="!deck.cards.length" class="m-0 text-muted">{{ t('decks.noCards') }}</p>
+      <UTabs v-model="tab" :items="TABS" :content="false" class="w-full max-w-sm"/>
 
-      <section v-for="section in boards" :key="section.board" class="flex flex-col gap-2">
+      <DeckAnalysis v-if="tab === 'analysis'" :deck="deck" @add="card => addCard(card, 'main')"/>
+
+      <p v-if="tab === 'cards' && !deck.cards.length" class="m-0 text-muted">{{ t('decks.noCards') }}</p>
+
+      <section v-for="section in tab === 'cards' ? boards : []" :key="section.board" class="flex flex-col gap-2">
         <h2 class="eyebrow m-0">
           {{ t(`boards.${section.board}`) }} ({{ section.lines.reduce((sum, line) => sum + line.quantity, 0) }})
         </h2>

@@ -6,21 +6,25 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, select
 
-from db.cards import Card
+from db.cards import Card, CardTag
 from db.decks import Deck, DeckCard
+from services.analysis import TARGETS_FILE, Check, analyse, load_targets
 from services.card_list import CardMatcher, parse_list
 from services.collection import MAX_QUANTITY
-from services.deck_rules import check_deck
+from services.deck_rules import check_deck, is_basic_land
 from services.decks import (DeckRejected, add_lines, change_card, check_format, deck_lines, export_text, move_card,
                             own_deck, ownership, rule_lines, set_card, touch)
 from services.ids import as_uuid
+from services.suggestions import deck_colors, suggest
 from services.tag_catalogue import BY_NAME, TagKind
 from web.auth import CurrentUser, DatabaseSession
 from web.cards import CardSummary
+from web.settings import settings
 
 router = APIRouter(tags=["decks"])
 
 MAX_MECHANICS = 2
+TARGETS = load_targets(settings.analysis_targets or TARGETS_FILE)
 
 DeckName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
@@ -253,3 +257,63 @@ def import_deck_list(deck_id: int, body: DeckImport, user: CurrentUser, session:
 def export_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> str:
     """The deck as a text list with sections."""
     return export_text(deck_lines(session, _own(session, user.id, deck_id)))
+
+
+class CheckView(BaseModel):
+    code: str
+    status: str
+    params: dict
+    suggestions: list[CardSummary]
+
+
+class AnalysisView(BaseModel):
+    """The numbers of a deck and its checks against the targets, with cards from the collection that would help."""
+
+    curve: dict[int, int]
+    average_mana_value: float
+    lands: int
+    spells: int
+    roles: dict[str, int]
+    sources: dict[str, int]
+    pips: dict[str, int]
+    synergy: float | None
+    checks: list[CheckView]
+
+
+def _ownership_check(session, deck: Deck, rows) -> Check:
+    """
+    How the collection covers the deck, from the same counts the card list shows: bad while cards
+    are missing, a warning while some are planned for other decks too. Basic lands count as always
+    at hand, since hardly anyone records them.
+    """
+    covered = ownership(session, deck, {card.oracle_id for line, card in rows
+                                        if line.board != "maybe" and not is_basic_land(card)})
+    statuses = [item.status for item in covered.values()]
+    missing = sum(1 for status in statuses if status in ("missing", "partial"))
+    shared = statuses.count("shared")
+    status = "bad" if missing else ("warn" if shared else "ok")
+    return Check("analysis.ownership", status, {"missing": missing, "shared": shared})
+
+
+@router.get("/decks/{deck_id}/analysis")
+def analyse_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> AnalysisView:
+    """
+    Analyses the deck; every check that is not fine and names a role or mechanic comes with up to
+    six cards from the user's collection with free copies that would help.
+    """
+    deck = _own(session, user.id, deck_id)
+    rows = deck_lines(session, deck)
+    oracle_ids = {card.oracle_id for _, card in rows}
+    tags: dict[str, set[str]] = {}
+    for oracle_id, tag in session.execute(select(CardTag.oracle_id, CardTag.tag).where(CardTag.oracle_id.in_(oracle_ids))):
+        tags.setdefault(oracle_id, set()).add(tag)
+    result = analyse(deck.format, rule_lines(rows), tags, deck.mechanics, TARGETS)
+    colors = deck_colors(deck, [card for _, card in rows], [card for line, card in rows if line.board == "commander"])
+    checks = []
+    for check in [*result.checks, _ownership_check(session, deck, rows)]:
+        found = suggest(session, deck, check.tags, colors) if check.tags and check.status != "ok" else []
+        checks.append(CheckView(code=check.code, status=check.status, params=check.params,
+                                suggestions=[CardSummary.of(card) for card in found]))
+    return AnalysisView(curve=result.curve, average_mana_value=result.average_mana_value, lands=result.lands,
+                        spells=result.spells, roles=result.roles, sources=result.sources, pips=result.pips,
+                        synergy=result.synergy, checks=checks)

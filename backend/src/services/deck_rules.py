@@ -24,9 +24,14 @@ class Issue:
     params: dict = field(default_factory=dict)
 
 
+def is_basic_land(card: Card) -> bool:
+    """Whether the card is a basic land, snow basics and Wastes included."""
+    return "Basic" in card.type_line.split("—")[0] and "Land" in card.type_line
+
+
 def copy_limit(card: Card, format_limit: int) -> int | None:
     """How many copies of the card a deck may hold: any number of basic lands and of cards whose text allows it, else the format's limit."""
-    if "Basic" in card.type_line.split("—")[0] and "Land" in card.type_line:
+    if is_basic_land(card):
         return None
     match = ANY_NUMBER.search(card.oracle_text)
     if match:

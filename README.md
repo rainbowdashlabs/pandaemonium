@@ -24,6 +24,7 @@ Postgres database with the [pgvector](https://github.com/pgvector/pgvector) exte
 | `IMAGE_SYNC_HOURS` | `24` | How often printings without an image embedding are added to the recognition index; `0` switches it off |
 | `EMBEDDING_MODEL` | `Qdrant/Unicom-ViT-B-32` | fastembed image model of the recognition index; another model must also make 512-number vectors, and changing it rebuilds the index, during which scans find few cards |
 | `RECOGNITION_MIN_MARGIN` | `0.05` | How far the best card must lead the second for a scan to count as certain |
+| `ANALYSIS_TARGETS` | built-in `config/analysis.toml` | Path to an own copy of the deck analysis targets |
 | `JOB_CHECK_SECONDS` | `3600` | How often the server checks whether a card data job is due |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | empty | Creates the first admin while no user exists; ignored afterwards |
 | `FORWARDED_ALLOW_IPS` | `*` in the image | Proxies whose `X-Forwarded-*` headers are trusted; the login throttle counts per client address, so narrow it when the port is reachable without the proxy, and let the proxy replace any `X-Forwarded-For` the client sent (Traefik's default unless `forwardedHeaders.trustedIPs` is set) |
@@ -37,8 +38,8 @@ admins on the user management page.
 ### Card data
 
 Cards, printings and images come from Scryfall's bulk files, imported once a day; the roles and
-mechanics (ramp, removal, tokens, …) come from one Scryfall search per tag, once a week, at the two
-searches per second Scryfall allows, which takes about ten minutes. Admins can start both on the
+mechanics (ramp, removal, tokens, …) come from one Scryfall search per tag, once a week, at one
+search per second, which takes about ten minutes. Admins can start both on the
 card data page; the two never run at the same time. Cards legal in no format (playtest, tutorial
 and joke cards) and cards without a paper printing (Arena-only cards) are left out. An import far
 smaller than the data already there fails instead of deleting cards. Card images are loaded from
@@ -62,6 +63,25 @@ To measure recognition on your own photos, put them into a folder, each named af
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
 `docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and
 what each `RECOGNITION_MIN_MARGIN` would trade off.
+
+### Deck analysis
+
+The analysis checks a deck against targets kept in `backend/src/config/analysis.toml`:
+
+- the land count after Frank Karsten (base + per mana value × average mana value of the spells −
+  per cheap card × ramp and draw spells of mana value 2 or less, separately for commander and
+  60-card decks);
+- coloured sources per colour after Karsten's 2022 table for 60-card decks, by the pips of the
+  most demanding spell and the turn its mana value puts it on; commander decks multiply those
+  values by 1.6, a common approximation of his 99-card table, not its exact numbers. Lands that
+  fetch others count for what they can find; hybrid symbols count for each of their colours,
+  Phyrexian symbols for none;
+- the number of cards per role (ramp, draw, removal, board wipes; any tag can be added);
+- the share of spells that fit the deck's mechanics;
+- how the collection covers the deck.
+
+To change the targets, copy the file, mount it into the container and point `ANALYSIS_TARGETS` at
+it; a copy that lacks a key stops the server at start.
 
 ### Volumes
 

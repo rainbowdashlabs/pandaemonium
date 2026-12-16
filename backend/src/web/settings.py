@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     image_sync_hours: int = 24
     embedding_model: str = "Qdrant/Unicom-ViT-B-32"
     recognition_min_margin: float = 0.05
+    analysis_targets: Path | None = None
 
     model_config = SettingsConfigDict(env_file=".env")
 
