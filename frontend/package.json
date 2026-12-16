@@ -1,0 +1,30 @@
+{
+  "name": "decksmith",
+  "private": true,
+  "version": "0.0.0",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@emberbox/ui": "^0.15.0",
+    "@unhead/vue": "^3.4.3",
+    "vue": "^3.5.46",
+    "vue-i18n": "^11.4.9",
+    "vue-router": "^5.5.1"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.1",
+    "@vitejs/plugin-vue": "^6.0.11",
+    "@vue/tsconfig": "^0.9.1",
+    "happy-dom": "^21.0.4",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.3.14"
+  }
+}

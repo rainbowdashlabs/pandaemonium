@@ -1,0 +1,50 @@
+services:
+  decksmith-db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: decksmith
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+      POSTGRES_DB: decksmith
+    volumes:
+      - decksmith-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U decksmith -d decksmith"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - internal
+
+  decksmith:
+    image: "ghcr.io/rainbowdashlabs/decksmith:latest"
+    restart: unless-stopped
+    depends_on:
+      decksmith-db:
+        condition: service_healthy
+    labels:
+      traefik.enable: true
+      traefik.docker.network: "${PROXY_NETWORK:-proxy}"
+      traefik.http.routers.decksmith.rule: "Host(`${DECKSMITH_HOST:?set DECKSMITH_HOST to the public host name}`)"
+      traefik.http.routers.decksmith.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.decksmith.tls: true
+      traefik.http.routers.decksmith.tls.certresolver: "${TRAEFIK_CERT_RESOLVER:-letsencrypt}"
+      traefik.http.routers.decksmith.observability.accessLogs: false
+      traefik.http.services.decksmith.loadbalancer.server.port: 8000
+    environment:
+      DATABASE_URL: "postgresql+psycopg://decksmith:${POSTGRES_PASSWORD}@decksmith-db:5432/decksmith"
+    volumes:
+      - decksmith-data:/data
+    networks:
+      - internal
+      - proxy
+
+volumes:
+  decksmith-db:
+  decksmith-data:
+
+networks:
+  internal:
+  proxy:
+    name: "${PROXY_NETWORK:-proxy}"
+    external: true
