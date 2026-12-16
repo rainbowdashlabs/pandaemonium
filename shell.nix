@@ -9,6 +9,7 @@ let
     alembic
     psycopg
     pgvector
+    argon2-cffi
     httpx
   ]);
 in

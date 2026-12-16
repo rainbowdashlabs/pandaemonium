@@ -29,6 +29,9 @@ services:
     environment:
       DATA_DIR: /data
       DATABASE_URL: postgresql+psycopg://decksmith:decksmith@db:5432/decksmith
+      FORWARDED_ALLOW_IPS: 127.0.0.1
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy

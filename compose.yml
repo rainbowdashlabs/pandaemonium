@@ -20,6 +20,9 @@ services:
       - "8080:8000"
     environment:
       DATABASE_URL: postgresql+psycopg://decksmith:${POSTGRES_PASSWORD:-decksmith}@db:5432/decksmith
+      FORWARDED_ALLOW_IPS: 127.0.0.1
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     volumes:
       - data:/data
     depends_on:

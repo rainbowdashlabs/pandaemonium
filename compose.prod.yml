@@ -33,6 +33,8 @@ services:
       traefik.http.services.decksmith.loadbalancer.server.port: 8000
     environment:
       DATABASE_URL: "postgresql+psycopg://decksmith:${POSTGRES_PASSWORD}@decksmith-db:5432/decksmith"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
     volumes:
       - decksmith-data:/data
     networks:

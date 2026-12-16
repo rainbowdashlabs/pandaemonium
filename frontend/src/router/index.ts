@@ -1,12 +1,41 @@
 import {createRouter, type RouteRecordRaw, type RouterHistory} from 'vue-router'
+import {onSessionEnded} from '../api/client'
+import {useSession} from '../session'
 
 const routes: RouteRecordRaw[] = [
     {path: '/', name: 'Home', component: () => import('../views/HomeView.vue'), meta: {titleKey: 'nav.home'}},
+    {path: '/anmelden', name: 'Login', component: () => import('../views/LoginView.vue'),
+        meta: {titleKey: 'login.title', public: true}},
+    {path: '/konto', name: 'Account', component: () => import('../views/AccountView.vue'),
+        meta: {titleKey: 'account.title'}},
+    {path: '/admin/nutzer', name: 'AdminUsers', component: () => import('../views/AdminUsersView.vue'),
+        meta: {titleKey: 'admin.users.title', admin: true}},
     {path: '/:pathMatch(.*)*', name: 'NotFound', component: () => import('../views/NotFoundView.vue'),
-        meta: {titleKey: 'notFound.title'}},
+        meta: {titleKey: 'notFound.title', public: true}},
 ]
 
-/** The app's router. */
+/**
+ * The app's router. Every route except the public ones needs a signed-in user and sends everyone
+ * else to the login with the wanted path in `weiter`; admin routes send users home. A request that
+ * finds the session of a signed-in user gone sends them to the login as well.
+ */
 export function createAppRouter(history: RouterHistory) {
-    return createRouter({history, routes, scrollBehavior: () => ({top: 0})})
+    const router = createRouter({history, routes, scrollBehavior: () => ({top: 0})})
+    onSessionEnded(() => {
+        const session = useSession()
+        if (!session.user.value) return
+        session.forget()
+        const current = router.currentRoute.value
+        if (!current.meta.public) void router.push({name: 'Login', query: {weiter: current.fullPath}})
+    })
+    router.beforeEach(async to => {
+        const session = useSession()
+        await session.load()
+        if (to.name === 'Login' && session.user.value) return {name: 'Home'}
+        if (to.meta.public) return true
+        if (!session.user.value) return {name: 'Login', query: {weiter: to.fullPath}}
+        if (to.meta.admin && !session.isAdmin.value) return {name: 'Home'}
+        return true
+    })
+    return router
 }

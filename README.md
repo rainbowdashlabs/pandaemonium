@@ -19,6 +19,14 @@ Postgres database with the [pgvector](https://github.com/pgvector/pgvector) exte
 | `DATA_DIR` | `/data` in the image | Downloaded card data and model files |
 | `CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from elsewhere |
 | `LOG_FORMAT` | `json` in the image | `json` writes ECS JSON lines to stdout |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | empty | Creates the first admin while no user exists; ignored afterwards |
+| `FORWARDED_ALLOW_IPS` | `*` in the image | Proxies whose `X-Forwarded-*` headers are trusted; the login throttle counts per client address, so narrow it when the port is reachable without the proxy, and let the proxy replace any `X-Forwarded-For` the client sent (Traefik's default unless `forwardedHeaders.trustedIPs` is set) |
+
+### Users
+
+There is no sign-up. The first admin comes from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, or from
+`docker compose exec app python -m cli create-admin <name>`. Admins create further users and
+admins on the user management page.
 
 ### Volumes
 

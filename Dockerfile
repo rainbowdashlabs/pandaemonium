@@ -28,7 +28,8 @@ COPY backend/src/ ./src/
 COPY --from=frontend-build /app/dist ./static/
 
 ENV DATA_DIR=/data \
-    LOG_FORMAT=json
+    LOG_FORMAT=json \
+    FORWARDED_ALLOW_IPS="*"
 RUN mkdir -p /data \
  && useradd --system --uid 10001 decksmith \
  && chown -R decksmith:decksmith /app /data
@@ -37,7 +38,7 @@ VOLUME ["/data"]
 
 EXPOSE 8000
 CMD ["uvicorn", "--app-dir", "src", "main:app", "--host", "0.0.0.0", "--port", "8000", \
-     "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]
+     "--proxy-headers", "--no-access-log"]
 
 HEALTHCHECK --start-period=20s --interval=30s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')" || exit 1

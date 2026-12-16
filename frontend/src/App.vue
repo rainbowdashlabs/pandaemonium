@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import {EmberboxApp} from '@emberbox/ui'
 import {useHead} from '@unhead/vue'
-import {RouterLink, RouterView, useRoute} from 'vue-router'
+import {computed} from 'vue'
+import {RouterLink, RouterView, useRoute, useRouter} from 'vue-router'
 import SiteFooter from './components/SiteFooter.vue'
 import SiteHeader from './components/SiteHeader.vue'
 import {t} from './i18n'
+import {useSession} from './session'
 
 const route = useRoute()
+const router = useRouter()
+const session = useSession()
 
 useHead({
   title: () => {
@@ -15,13 +19,30 @@ useHead({
   },
   meta: [{name: 'robots', content: 'noindex, nofollow'}],
 })
+
+const accountItems = computed(() => [[
+  {label: t('nav.account'), icon: 'i-lucide-user-cog', to: '/konto'},
+  ...(session.isAdmin.value ? [{label: t('nav.users'), icon: 'i-lucide-users', to: '/admin/nutzer'}] : []),
+], [
+  {label: t('nav.logout'), icon: 'i-lucide-log-out', onSelect: logout},
+]])
+
+async function logout() {
+  await session.logout()
+  await router.push({name: 'Login'})
+}
 </script>
 
 <template>
   <EmberboxApp>
     <SiteHeader :name="t('app.name')" :subtitle="t('app.subtitle')">
-      <template #nav>
+      <template v-if="session.user.value" #nav>
         <RouterLink to="/" class="nav-link">{{ t('nav.home') }}</RouterLink>
+      </template>
+      <template v-if="session.user.value" #account>
+        <UDropdownMenu :items="accountItems">
+          <UButton color="neutral" variant="ghost" icon="i-lucide-circle-user" :label="session.user.value.username"/>
+        </UDropdownMenu>
       </template>
     </SiteHeader>
 
