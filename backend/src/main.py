@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from starlette.middleware.cors import CORSMiddleware
 
-from db.cards import EMBEDDING_DIMENSIONS
+from db.cards import EMBEDDING_DIMENSIONS, TEXT_EMBEDDING_DIMENSIONS
 from db.engine import SessionFactory, engine
 from db.migrate import upgrade
 from recognition.embedding import FastEmbedder
@@ -22,6 +22,7 @@ from services.jobs import JobKind, JobRunner
 from services.scryfall import Scryfall
 from services.sessions import delete_expired
 from services.tag_sync import sync_tags
+from services.text_index import FastTextEmbedder, build_text_index
 from web.app import router
 from web.bootstrap import create_first_admin
 from web.csrf import RequireAppHeader
@@ -37,7 +38,8 @@ def job_intervals() -> dict[JobKind, timedelta]:
     """How often each card data job runs by itself; zero hours switch it off."""
     return {JobKind.CARDS: timedelta(hours=settings.card_sync_hours),
             JobKind.TAGS: timedelta(hours=settings.tag_sync_hours),
-            JobKind.IMAGES: timedelta(hours=settings.image_sync_hours)}
+            JobKind.IMAGES: timedelta(hours=settings.image_sync_hours),
+            JobKind.TEXTS: timedelta(hours=settings.text_sync_hours)}
 
 
 def _load_model(embedder: FastEmbedder) -> None:
@@ -72,11 +74,14 @@ async def lifespan(application: FastAPI):
     scryfall = Scryfall(client)
     embedder = FastEmbedder(settings.embedding_model, settings.model_dir, EMBEDDING_DIMENSIONS)
     application.state.embedder = embedder
+    text_embedder = FastTextEmbedder(settings.text_embedding_model, settings.model_dir, TEXT_EMBEDDING_DIMENSIONS)
+    application.state.text_embedder = text_embedder
     threading.Thread(target=_load_model, args=(embedder,), name="model-load", daemon=True).start()
     runner = JobRunner(SessionFactory, {
         JobKind.CARDS: lambda: sync_cards(SessionFactory, scryfall, settings.card_data_dir),
         JobKind.TAGS: lambda: sync_tags(SessionFactory, scryfall),
         JobKind.IMAGES: lambda: build_index(SessionFactory, client, embedder),
+        JobKind.TEXTS: lambda: build_text_index(SessionFactory, text_embedder),
     })
     runner.recover()
     application.state.job_runner = runner

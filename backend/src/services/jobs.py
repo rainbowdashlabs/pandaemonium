@@ -14,11 +14,15 @@ logger = logging.getLogger(__name__)
 
 
 class JobKind(StrEnum):
-    """The card data jobs: the bulk import of cards and printings, the tag searches and the image index for recognition."""
+    """
+    The card data jobs: the bulk import of cards and printings, the tag searches, the image index
+    for recognition and the text index for the deck builder.
+    """
 
     CARDS = "cards"
     TAGS = "tags"
     IMAGES = "images"
+    TEXTS = "texts"
 
 
 class RunStatus(StrEnum):
@@ -101,7 +105,7 @@ class JobRunner:
     def start_due(self, intervals: dict[JobKind, timedelta]) -> list[JobKind]:
         """
         Starts every job whose last success is older than its interval; an interval of zero disables
-        it. Tags and images wait for the first successful card import, since they only work on known
+        it. Tags, images and texts wait for the first successful card import, since they only work on known
         cards; at most one job starts, since jobs never run at the same time.
         """
         started = []

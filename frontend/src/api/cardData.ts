@@ -1,6 +1,6 @@
 import {request} from './client'
 
-export type JobKind = 'cards' | 'tags' | 'images'
+export type JobKind = 'cards' | 'tags' | 'images' | 'texts'
 
 export interface JobRun {
     status: 'running' | 'succeeded' | 'failed'

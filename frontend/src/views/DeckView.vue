@@ -8,6 +8,7 @@ import CardDetailModal from '../components/cards/CardDetailModal.vue'
 import SymbolText from '../components/cards/SymbolText.vue'
 import AddToDeckModal from '../components/decks/AddToDeckModal.vue'
 import DeckAnalysis from '../components/decks/DeckAnalysis.vue'
+import DeckBuilder from '../components/decks/DeckBuilder.vue'
 import DeckListModals from '../components/decks/DeckListModals.vue'
 import OwnershipBadge from '../components/decks/OwnershipBadge.vue'
 import {i18n, t} from '../i18n'
@@ -27,7 +28,8 @@ const listMode = ref<'import' | 'export' | 'pull' | null>(null)
 const editing = ref(false)
 const tab = ref('cards')
 const TABS = [{label: t('decks.tabCards'), value: 'cards', icon: 'i-lucide-list'},
-    {label: t('decks.tabAnalysis'), value: 'analysis', icon: 'i-lucide-chart-column'}]
+    {label: t('decks.tabAnalysis'), value: 'analysis', icon: 'i-lucide-chart-column'},
+    {label: t('decks.tabBuilder'), value: 'builder', icon: 'i-lucide-wand-sparkles'}]
 const form = ref({name: '', format: 'commander', description: '', mechanics: [] as string[]})
 
 const FORMAT_ITEMS = FORMATS.map((value): {label: string, value: string} => ({label: t(`formats.${value}`), value}))
@@ -195,9 +197,11 @@ onMounted(async () => {
         </template>
       </UAlert>
 
-      <UTabs v-model="tab" :items="TABS" :content="false" class="w-full max-w-sm"/>
+      <UTabs v-model="tab" :items="TABS" :content="false" class="w-full max-w-lg"/>
 
       <DeckAnalysis v-if="tab === 'analysis'" :deck="deck" @add="card => addCard(card, 'main')"/>
+      <DeckBuilder v-if="tab === 'builder'" :deck="deck" @applied="value => { deck = value; tab = 'cards' }"
+                   @show="id => { selected = id }"/>
 
       <p v-if="tab === 'cards' && !deck.cards.length" class="m-0 text-muted">{{ t('decks.noCards') }}</p>
 

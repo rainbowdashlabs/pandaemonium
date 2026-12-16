@@ -24,6 +24,8 @@ Postgres database with the [pgvector](https://github.com/pgvector/pgvector) exte
 | `IMAGE_SYNC_HOURS` | `24` | How often printings without an image embedding are added to the recognition index; `0` switches it off |
 | `EMBEDDING_MODEL` | `Qdrant/Unicom-ViT-B-32` | fastembed image model of the recognition index; another model must also make 512-number vectors, and changing it rebuilds the index, during which scans find few cards |
 | `RECOGNITION_MIN_MARGIN` | `0.05` | How far the best card must lead the second for a scan to count as certain |
+| `TEXT_SYNC_HOURS` | `24` | How often cards whose rules text is new or changed are added to the builder's text index; `0` switches it off |
+| `TEXT_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | fastembed text model the builder compares rules texts with; another model must make 384-number vectors |
 | `ANALYSIS_TARGETS` | built-in `config/analysis.toml` | Path to an own copy of the deck analysis targets |
 | `JOB_CHECK_SECONDS` | `3600` | How often the server checks whether a card data job is due |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | empty | Creates the first admin while no user exists; ignored afterwards |
@@ -83,10 +85,23 @@ The analysis checks a deck against targets kept in `backend/src/config/analysis.
 To change the targets, copy the file, mount it into the container and point `ANALYSIS_TARGETS` at
 it; a copy that lacks a key stops the server at start.
 
+### Deck builder
+
+The builder fills a deck up to its format's size from free copies in the user's collection (owned
+minus what the user's decks play outside the maybe board): first the roles up to the analysis
+targets, then the cards that best fit the deck's mechanics (derived from the commander's or the
+deck's tags when none are set), share keywords with them, play like them (by an embedding of the
+rules text) and are popular (EDHREC rank), with at most a tenth of the spells at mana value 6 or
+more; then lands up to Frank Karsten's count for the resulting curve, own non-basic lands
+(including fetch lands) first, the rest basic lands by the colours' mana symbols. 60-card decks
+take copies up to a card's limit (one for restricted cards), also of cards already in the deck.
+Nothing changes until the proposal is applied, and cards left out stay out of the next proposal.
+An optional buy list names cards without free copies that would fit.
+
 ### Volumes
 
-- `/data`: Scryfall's bulk files (about 80 MB) and the recognition model (about 0.5 GB); both are
-  downloaded again when missing.
+- `/data`: Scryfall's bulk files (about 80 MB), the recognition model (about 0.5 GB) and the
+  builder's text model (about 70 MB); all are downloaded again when missing.
 - The database volume holds users, collections and decks.
 
 ## Development

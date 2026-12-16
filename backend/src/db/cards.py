@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from db.model import Base
 
 EMBEDDING_DIMENSIONS = 512
+TEXT_EMBEDDING_DIMENSIONS = 384
 
 
 class Card(Base):
@@ -80,6 +81,20 @@ class PrintingEmbedding(Base):
         Index("ix_printing_embedding_embedding", "embedding", postgresql_using="hnsw",
               postgresql_ops={"embedding": "vector_cosine_ops"}),
     )
+
+
+class CardTextEmbedding(Base):
+    """
+    The embedding of a card's rules text and type line the builder compares cards by, with the
+    model that made it and a hash of the text, so a changed text or model is embedded anew.
+    """
+
+    __tablename__ = "card_text_embedding"
+
+    oracle_id: Mapped[str] = mapped_column(ForeignKey("card.oracle_id", ondelete="CASCADE"), primary_key=True)
+    model: Mapped[str] = mapped_column(String(80))
+    text_hash: Mapped[str] = mapped_column(String(64))
+    embedding: Mapped[list[float]] = mapped_column(Vector(TEXT_EMBEDDING_DIMENSIONS))
 
 
 class CardTag(Base):

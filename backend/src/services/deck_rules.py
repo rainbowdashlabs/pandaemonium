@@ -39,6 +39,13 @@ def copy_limit(card: Card, format_limit: int) -> int | None:
     return format_limit
 
 
+def card_limit(card: Card, format_name: str) -> int | None:
+    """How many copies of the card a deck of the format may hold: one if restricted there, else `copy_limit`; None for any number."""
+    if card.legalities.get(format_name) == "restricted":
+        return 1
+    return copy_limit(card, FORMATS[format_name].max_copies)
+
+
 def can_be_commander(card: Card) -> bool:
     """A legendary creature, or a card whose text allows it as commander."""
     front = card.type_line.split(" // ")[0]
@@ -129,7 +136,7 @@ def check_deck(format_name: str, lines: list[DeckLine]) -> list[Issue]:
             issues.append(Issue("deck.banned", {"card": card.name}))
         elif status == "not_legal":
             issues.append(Issue("deck.notLegal", {"card": card.name}))
-        limit = 1 if status == "restricted" else copy_limit(card, rules.max_copies)
+        limit = card_limit(card, format_name)
         if limit is not None and count > limit:
             issues.append(Issue("deck.copies", {"card": card.name, "allowed": limit, "actual": count}))
     if rules.commander:

@@ -46,6 +46,9 @@ function resultText(job: Job): string {
     if (job.kind === 'cards') {
         return t('admin.cardData.cardsResult', {cards: format(counts.cards ?? 0), printings: format(counts.printings ?? 0)})
     }
+    if (job.kind === 'texts') {
+        return t('admin.cardData.textsResult', {embedded: format(counts.embedded ?? 0)})
+    }
     if (job.kind === 'images') {
         return t('admin.cardData.imagesResult', {embedded: format(counts.embedded ?? 0), failed: format(counts.failed ?? 0)})
     }
@@ -86,7 +89,7 @@ function statusLabel(job: Job): string {
       </UCard>
     </div>
 
-    <div v-if="status" class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+    <div v-if="status" class="grid gap-3 md:grid-cols-2">
       <UCard v-for="job in status.jobs" :key="job.kind">
         <div class="flex flex-col gap-2">
           <div class="flex items-center justify-between gap-2">

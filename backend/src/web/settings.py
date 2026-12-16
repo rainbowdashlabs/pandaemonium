@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     tag_sync_hours: int = 168
     job_check_seconds: int = 3600
     image_sync_hours: int = 24
+    text_sync_hours: int = 24
+    text_embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_model: str = "Qdrant/Unicom-ViT-B-32"
     recognition_min_margin: float = 0.05
     analysis_targets: Path | None = None

@@ -105,6 +105,7 @@ export default {
         addCard: 'Karte hinzufügen',
         tabCards: 'Karten',
         tabAnalysis: 'Analyse',
+        tabBuilder: 'Builder',
         added: '{name} → {board}',
         identityHint: 'Die Suche zeigt nur Karten in der Farbidentität des Commanders ({identity}).',
         noCards: 'Das Deck ist noch leer. Füge Karten hinzu oder importiere eine Liste.',
@@ -174,6 +175,29 @@ export default {
                 noSpells: 'Noch keine Zauber, deshalb keine Aussage zu den Mechaniken.',
             },
             ownership: 'Sammlung: fehlt ganz oder teilweise: {missing}, auch in anderen Decks verplant: {shared}.',
+        },
+    },
+    builder: {
+        introCommander: 'Der Builder füllt das Deck mit freien Karten aus deiner Sammlung auf 100 Karten auf: zuerst die Rollen bis zu den Richtwerten der Analyse, dann was zu den Mechaniken und zum Commander passt, dazu Länder nach Karstens Formel. Das Deck ändert sich erst, wenn du übernimmst.',
+        intro: 'Der Builder füllt das Deck mit freien Karten aus deiner Sammlung in den gewählten Farben auf 60 Karten auf, bis zu vier Kopien je Karte, auch von Karten, die schon im Deck sind: zuerst die Rollen bis zu den Richtwerten der Analyse, dann was zu den Mechaniken und den Startkarten passt, dazu Länder nach Karstens Formel. Das Deck ändert sich erst, wenn du übernimmst.',
+        colors: 'Farben',
+        buyList: 'Kaufliste dazu',
+        propose: 'Vorschlag erstellen',
+        resetExcluded: 'Ausgeschlossene zurückholen ({count})',
+        nothing: 'Das Deck ist voll, oder deine Sammlung hat keine passenden freien Karten.',
+        summary: '{count} Karten vorgeschlagen, Richtwert {lands} Länder.',
+        derived: 'Ohne eigene Mechaniken orientiert sich der Vorschlag an: {mechanics}.',
+        apply: '{count} Karten übernehmen',
+        applied: '{count} Karten sind im Deck.',
+        leaveOut: '{name} weglassen',
+        buyTitle: 'Würde passen, fehlt aber',
+        buyHint: 'Karten, die du nicht frei hast und die das Deck stärken würden.',
+        groups: {
+            role: 'Rolle: {role}',
+            mechanic: 'Passt zu den Mechaniken',
+            synergy: 'Spielt sich ähnlich',
+            land: 'Länder aus der Sammlung',
+            basic: 'Standardländer',
         },
     },
     boards: {
@@ -302,7 +326,7 @@ export default {
         },
         cardData: {
             title: 'Kartendaten',
-            intro: 'Karten, Drucke und Bilder stammen von Scryfall. Der Import und der Erkennungsindex laufen täglich von selbst, die Rollen und Mechaniken wöchentlich; hier lassen sie sich auch sofort starten. Es läuft immer nur ein Job zur Zeit.',
+            intro: 'Karten, Drucke und Bilder stammen von Scryfall. Der Import und die beiden Indizes laufen täglich von selbst, die Rollen und Mechaniken wöchentlich; hier lassen sie sich auch sofort starten. Es läuft immer nur ein Job zur Zeit.',
             cards: 'Karten',
             printings: 'Drucke',
             taggedCards: 'Karten mit Rolle oder Mechanik',
@@ -314,6 +338,7 @@ export default {
             cardsResult: '{cards} Karten, {printings} Drucke',
             tagsResult: '{tags} Rollen und Mechaniken, {assignments} Zuordnungen',
             imagesResult: '{embedded} Bilder aufgenommen, {failed} nicht ladbar',
+            textsResult: '{embedded} Regeltexte aufgenommen',
             never: 'noch nie',
             running: 'läuft',
             startNow: 'Jetzt starten',
@@ -327,6 +352,10 @@ export default {
                 cards: {
                     title: 'Karten und Drucke',
                     text: 'Lädt die Bulk-Dateien von Scryfall herunter und übernimmt alle spielbaren Karten und ihre Papier-Drucke.',
+                },
+                texts: {
+                    title: 'Textindex für den Builder',
+                    text: 'Nimmt den Regeltext jeder neuen oder geänderten Karte auf, damit der Builder Karten findet, die sich ähnlich spielen.',
                 },
                 images: {
                     title: 'Erkennungsindex',
@@ -381,6 +410,11 @@ export default {
             quantity: 'Die Anzahl muss zwischen 1 und 9999 liegen.',
             printing: 'Dieser Druck gehört zu einer anderen Karte.',
         },
+        builder: {
+            commanderMissing: 'Lege zuerst einen Commander fest.',
+            colors: 'Wähle die Farben des Decks oder füge erste Karten hinzu.',
+            basicsMissing: 'In den Kartendaten fehlen Standardländer. Bitte die Kartendaten neu importieren.',
+        },
         recognition: {
             tooLarge: 'Das Bild ist zu groß.',
             unreadable: 'Das Bild lässt sich nicht lesen.',
@@ -392,7 +426,7 @@ export default {
         cardData: {
             running: 'Dieser Import läuft schon.',
             busy: 'Gerade läuft ein anderer Import. Bitte warte, bis er fertig ist.',
-            cardsFirst: 'Erst die Karten importieren, dann die Rollen, Mechaniken und den Erkennungsindex.',
+            cardsFirst: 'Erst die Karten importieren, dann die Rollen, Mechaniken und die Indizes.',
         },
         user: {
             invalidName: 'Benutzernamen haben 3 bis 32 Zeichen: Buchstaben a–z, Ziffern, Punkt, Bindestrich und Unterstrich.',

@@ -113,7 +113,8 @@ def _rejected(rejected: DeckRejected) -> HTTPException:
     return HTTPException(status_code=404 if rejected.args[0].endswith("notFound") else 400, detail=str(rejected))
 
 
-def _own(session, user_id: int, deck_id: int) -> Deck:
+def own_or_404(session, user_id: int, deck_id: int) -> Deck:
+    """The user's deck, else 404 as for a missing one."""
     try:
         return own_deck(session, user_id, deck_id)
     except DeckRejected as rejected:
@@ -169,13 +170,13 @@ def create_deck(new: NewDeck, user: CurrentUser, session: DatabaseSession) -> De
 @router.get("/decks/{deck_id}")
 def get_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> DeckDetail:
     """One deck with its cards, ownership and rule issues."""
-    return deck_detail(session, _own(session, user.id, deck_id))
+    return deck_detail(session, own_or_404(session, user.id, deck_id))
 
 
 @router.patch("/decks/{deck_id}")
 def change_deck(deck_id: int, change: DeckChange, user: CurrentUser, session: DatabaseSession) -> DeckDetail:
     """Changes name, format, description or mechanics; at most MAX_MECHANICS mechanic tags of the catalogue."""
-    deck = _own(session, user.id, deck_id)
+    deck = own_or_404(session, user.id, deck_id)
     try:
         if change.format is not None:
             deck.format = check_format(change.format)
@@ -197,13 +198,13 @@ def change_deck(deck_id: int, change: DeckChange, user: CurrentUser, session: Da
 @router.delete("/decks/{deck_id}", status_code=204)
 def delete_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> None:
     """Deletes a deck; the cards stay in the collection."""
-    session.delete(_own(session, user.id, deck_id))
+    session.delete(own_or_404(session, user.id, deck_id))
 
 
 @router.put("/decks/{deck_id}/cards")
 def set_deck_card(deck_id: int, change: CardChange, user: CurrentUser, session: DatabaseSession) -> DeckDetail:
     """Sets (`quantity`) or changes (`delta`) how many copies of a card a board of the deck holds; at 0 it leaves the board."""
-    deck = _own(session, user.id, deck_id)
+    deck = own_or_404(session, user.id, deck_id)
     oracle_id = as_uuid(change.oracle_id)
     if oracle_id is None:
         raise HTTPException(status_code=404, detail="card.notFound")
@@ -223,7 +224,7 @@ def set_deck_card(deck_id: int, change: CardChange, user: CurrentUser, session: 
 @router.post("/decks/{deck_id}/cards/move")
 def move_deck_card(deck_id: int, move: CardMove, user: CurrentUser, session: DatabaseSession) -> DeckDetail:
     """Moves all copies of a card to another board in one step."""
-    deck = _own(session, user.id, deck_id)
+    deck = own_or_404(session, user.id, deck_id)
     oracle_id = as_uuid(move.oracle_id)
     if oracle_id is None:
         raise HTTPException(status_code=404, detail="card.notFound")
@@ -242,7 +243,7 @@ def import_deck_list(deck_id: int, body: DeckImport, user: CurrentUser, session:
     Reads a deck list (text with sections such as `Commander` and `Sideboard`, or CSV) and returns
     what it found; with `apply` the cards go onto their boards, after emptying the deck with `replace`.
     """
-    deck = _own(session, user.id, deck_id)
+    deck = own_or_404(session, user.id, deck_id)
     try:
         parsed = CardMatcher(session).match(parse_list(body.content))
     except ValueError as invalid:
@@ -256,7 +257,7 @@ def import_deck_list(deck_id: int, body: DeckImport, user: CurrentUser, session:
 @router.get("/decks/{deck_id}/export", response_class=PlainTextResponse)
 def export_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> str:
     """The deck as a text list with sections."""
-    return export_text(deck_lines(session, _own(session, user.id, deck_id)))
+    return export_text(deck_lines(session, own_or_404(session, user.id, deck_id)))
 
 
 class CheckView(BaseModel):
@@ -301,7 +302,7 @@ def analyse_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> A
     Analyses the deck; every check that is not fine and names a role or mechanic comes with up to
     six cards from the user's collection with free copies that would help.
     """
-    deck = _own(session, user.id, deck_id)
+    deck = own_or_404(session, user.id, deck_id)
     rows = deck_lines(session, deck)
     oracle_ids = {card.oracle_id for _, card in rows}
     tags: dict[str, set[str]] = {}

@@ -153,8 +153,7 @@ def analyse(format_name: str, lines: list[DeckLine], tags: dict[str, set[str]], 
     role_targets = targets["roles"].get(group, {})
     roles = {role: sum(line.quantity for line in spells if role in tags.get(line.card.oracle_id, set()))
              for role in role_targets}
-    cheap = sum(line.quantity for line in spells if line.card.mana_value <= targets["lands"]["cheap_mana_value"]
-                and tags.get(line.card.oracle_id, set()) & {"ramp", "draw"})
+    cheap = cheap_spells([line.card for line in spells for _ in range(line.quantity)], tags, targets)
     demand = Counter()
     hardest: dict[str, tuple[int, float]] = {}
     for line in spells:
@@ -178,11 +177,22 @@ def analyse(format_name: str, lines: list[DeckLine], tags: dict[str, set[str]], 
                     roles=roles, sources=sources, pips=dict(demand), synergy=fitting, checks=checks)
 
 
+def land_target(targets: dict, group: str, average: float, cheap: int) -> float:
+    """Frank Karsten's land count for spells of this average mana value with `cheap` ramp and draw spells, see `load_targets`."""
+    formula = targets["lands"][group]
+    return formula["base"] + formula["per_mana_value"] * average - formula["per_cheap_card"] * cheap
+
+
+def cheap_spells(cards: list[Card], tags: dict[str, set[str]], targets: dict) -> int:
+    """How many of the spells are ramp or draw of at most the cheap mana value, the term Karsten subtracts."""
+    return sum(1 for card in cards if card.mana_value <= targets["lands"]["cheap_mana_value"]
+               and tags.get(card.oracle_id, set()) & {"ramp", "draw"})
+
+
 def _land_check(lands: int, average: float, cheap: int, targets: dict, group: str, spells: int) -> Check:
     if not spells:
         return Check("analysis.lands.noSpells", "info", {"lands": lands})
-    formula = targets["lands"][group]
-    target = formula["base"] + formula["per_mana_value"] * average - formula["per_cheap_card"] * cheap
+    target = land_target(targets, group, average, cheap)
     off = lands - target
     status = "ok" if abs(off) <= targets["lands"]["tolerance_ok"] else (
         "warn" if abs(off) <= targets["lands"]["tolerance_warn"] else "bad")
