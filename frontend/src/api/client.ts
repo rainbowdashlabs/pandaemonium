@@ -17,6 +17,17 @@ export function onSessionEnded(handler: () => void): void {
  * every changing request, and returns the parsed JSON (undefined for an empty answer).
  */
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await send(method, path, body)
+    if (response.status === 204) return undefined as T
+    return await response.json() as T
+}
+
+/** Like `request`, for an answer that is plain text. */
+export async function requestText(method: string, path: string): Promise<string> {
+    return (await send(method, path)).text()
+}
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
     const headers: Record<string, string> = {'X-Requested-With': 'pandaemonium'}
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const response = await fetch(`/api${path}`, {
@@ -30,8 +41,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
         if (error.detail === 'auth.required') sessionEnded()
         throw error
     }
-    if (response.status === 204) return undefined as T
-    return await response.json() as T
+    return response
 }
 
 async function detailOf(response: Response): Promise<string> {

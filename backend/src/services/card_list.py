@@ -24,7 +24,10 @@ TEXT_LINE = re.compile(
     r"^\s*(?:(?P<quantity>\d+)\s*x?\s+)?(?P<name>.+?)"
     r"(?:\s+\((?P<set>[A-Za-z0-9]{2,8})\)(?:\s+(?P<number>[^\s*]+))?)?(?P<foil>\s+\*[FE]\*)?\s*$"
 )
-SECTION_HEADERS = {"deck", "sideboard", "commander", "companion", "maybeboard", "main", "mainboard"}
+SECTION_BOARDS = {
+    "commander": "commander", "commanders": "commander", "deck": "main", "main": "main", "mainboard": "main",
+    "sideboard": "side", "companion": "side", "maybeboard": "maybe", "maybe": "maybe", "considering": "maybe",
+}
 
 
 @dataclass
@@ -37,6 +40,7 @@ class ListLine:
     set_code: str | None = None
     collector_number: str | None = None
     foil: bool = False
+    board: str = "main"
 
 
 @dataclass
@@ -48,6 +52,7 @@ class MatchedLine:
     quantity: int
     printing_id: str | None
     foil: bool
+    board: str = "main"
 
 
 @dataclass
@@ -114,13 +119,19 @@ def parse_text(content: str) -> list[ListLine]:
     """
     Reads a text list as Moxfield, Archidekt and Arena export it: one card per line such as
     `4 Lightning Bolt`, `1x Sol Ring (C21) 263` or `1 Sol Ring (C21) 263 *F*`. Archidekt's trailing
-    categories and labels (`[Ramp] ^Have,#37d67a^`) are dropped. Empty lines, comments starting with
-    `#` or `//` and section headers such as `Sideboard` are skipped.
+    categories and labels (`[Ramp] ^Have,#37d67a^`) are dropped. Empty lines and comments starting
+    with `#` or `//` are skipped; section headers such as `Commander`, `Deck` or `Sideboard:` set
+    the board of the lines below them, `main` until the first one.
     """
     lines = []
+    board = "main"
     for raw in content.splitlines():
         text = raw.strip()
-        if not text or text.startswith(("#", "//")) or text.rstrip(":").lower() in SECTION_HEADERS:
+        if not text or text.startswith(("#", "//")):
+            continue
+        header = text.rstrip(":").strip().lower()
+        if header in SECTION_BOARDS:
+            board = SECTION_BOARDS[header]
             continue
         match = TEXT_LINE.match(ARCHIDEKT_SUFFIX.sub("", text))
         if not match:
@@ -128,7 +139,7 @@ def parse_text(content: str) -> list[ListLine]:
         lines.append(ListLine(
             name=match["name"].strip(), quantity=_quantity(match["quantity"] or "1"),
             set_code=match["set"].lower() if match["set"] else None, collector_number=match["number"],
-            foil=match["foil"] is not None,
+            foil=match["foil"] is not None, board=board,
         ))
     return lines
 
@@ -186,7 +197,7 @@ class CardMatcher:
         return by_id, by_number
 
     def match(self, lines: list[ListLine]) -> ParsedList:
-        """Matches every line; lines of the same card, printing and finish are added up, capped at MAX_QUANTITY."""
+        """Matches every line; lines of the same card, printing, finish and board are added up, capped at MAX_QUANTITY."""
         result = ParsedList()
         by_id, by_number = self._printings(lines)
         merged: dict[tuple, MatchedLine] = {}
@@ -199,11 +210,11 @@ class CardMatcher:
             if found is None:
                 result.unmatched.append(line.name or line.scryfall_id or "")
                 continue
-            key = (found[0], printing[0] if printing else None, line.foil)
+            key = (found[0], printing[0] if printing else None, line.foil, line.board)
             if key in merged:
                 merged[key].quantity = min(merged[key].quantity + line.quantity, MAX_QUANTITY)
             else:
                 merged[key] = MatchedLine(oracle_id=found[0], name=found[1], quantity=min(line.quantity, MAX_QUANTITY),
-                                          printing_id=key[1], foil=line.foil)
+                                          printing_id=key[1], foil=line.foil, board=line.board)
         result.matched = list(merged.values())
         return result

@@ -6,12 +6,13 @@ from itertools import islice
 from pathlib import Path
 
 import ijson
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import and_, delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from db.cards import Card, Printing
 from db.collection import CollectionEntry
+from db.decks import DeckCard
 
 SKIPPED_LAYOUTS = frozenset({
     "token", "double_faced_token", "emblem", "art_series", "planar", "scheme", "vanguard", "augment", "host",
@@ -126,8 +127,9 @@ def read_bulk(path: Path) -> Iterator[dict]:
 
 
 def unreferenced():
-    """The condition that no collection holds the card, so deleting it loses nobody's data."""
-    return ~exists().where(CollectionEntry.oracle_id == Card.oracle_id)
+    """The condition that no collection and no deck holds the card, so deleting it loses nobody's data."""
+    return and_(~exists().where(CollectionEntry.oracle_id == Card.oracle_id),
+                ~exists().where(DeckCard.oracle_id == Card.oracle_id))
 
 
 def _batches(rows: Iterable[dict]) -> Iterator[list[dict]]:

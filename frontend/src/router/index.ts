@@ -10,6 +10,8 @@ const routes: RouteRecordRaw[] = [
         meta: {titleKey: 'collection.title'}},
     {path: '/scannen', name: 'Scan', component: () => import('../views/ScanView.vue'),
         meta: {titleKey: 'scan.title'}},
+    {path: '/decks', name: 'Decks', component: () => import('../views/DecksView.vue'), meta: {titleKey: 'decks.title'}},
+    {path: '/decks/:id(\\d+)', name: 'Deck', component: () => import('../views/DeckView.vue'), meta: {titleKey: 'decks.title'}},
     {path: '/karten', name: 'Cards', component: () => import('../views/CardsView.vue'),
         meta: {titleKey: 'cards.title'}},
     {path: '/konto', name: 'Account', component: () => import('../views/AccountView.vue'),

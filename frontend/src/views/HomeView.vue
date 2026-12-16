@@ -9,6 +9,7 @@ import {t} from '../i18n'
     <div class="flex flex-wrap gap-2">
       <UButton to="/scannen" icon="i-lucide-camera" :label="t('nav.scan')"/>
       <UButton to="/sammlung" color="neutral" variant="outline" icon="i-lucide-library" :label="t('nav.collection')"/>
+      <UButton to="/decks" color="neutral" variant="outline" icon="i-lucide-layers" :label="t('nav.decks')"/>
       <UButton to="/karten" color="neutral" variant="outline" icon="i-lucide-search" :label="t('nav.cards')"/>
     </div>
   </section>

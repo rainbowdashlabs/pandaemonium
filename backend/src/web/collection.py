@@ -252,12 +252,16 @@ def import_list(body: ListImport, user: CurrentUser, session: DatabaseSession) -
         raise _rejected(rejected)
     except ValueError as invalid:
         raise HTTPException(status_code=400, detail=str(invalid))
+    merged: dict[tuple, ImportLine] = {}
+    for line in parsed.matched:
+        key = (line.oracle_id, line.printing_id, line.foil)
+        if key in merged:
+            merged[key].quantity = min(merged[key].quantity + line.quantity, MAX_QUANTITY)
+        else:
+            merged[key] = ImportLine(oracle_id=line.oracle_id, name=line.name, quantity=line.quantity,
+                                     foil=line.foil, printing_id=line.printing_id)
     if body.apply:
         add_many(session, user.id, body.location_id,
-                 [(line.oracle_id, line.printing_id, line.foil, line.quantity) for line in parsed.matched])
-    return ImportResult(
-        applied=body.apply, cards=sum(line.quantity for line in parsed.matched),
-        lines=[ImportLine(oracle_id=line.oracle_id, name=line.name, quantity=line.quantity, foil=line.foil,
-                          printing_id=line.printing_id) for line in parsed.matched],
-        unmatched=parsed.unmatched,
-    )
+                 [(line.oracle_id, line.printing_id, line.foil, line.quantity) for line in merged.values()])
+    return ImportResult(applied=body.apply, cards=sum(line.quantity for line in merged.values()),
+                        lines=list(merged.values()), unmatched=parsed.unmatched)
