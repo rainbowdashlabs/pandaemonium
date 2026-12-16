@@ -11,6 +11,7 @@ let
     pgvector
     argon2-cffi
     httpx
+    websockets
     ijson
     fastembed
     opencv4

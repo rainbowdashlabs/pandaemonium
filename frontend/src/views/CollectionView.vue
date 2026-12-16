@@ -156,7 +156,8 @@ onMounted(async () => {
         </p>
       </div>
       <div class="flex flex-wrap gap-2">
-        <UButton icon="i-lucide-plus" :label="t('collection.add')" @click="adding = true"/>
+        <UButton to="/scannen" icon="i-lucide-camera" :label="t('nav.scan')"/>
+        <UButton icon="i-lucide-plus" color="neutral" variant="outline" :label="t('collection.add')" @click="adding = true"/>
         <UButton icon="i-lucide-file-up" color="neutral" variant="outline" :label="t('collection.import.title')"
                  @click="importing = true"/>
         <UButton icon="i-lucide-archive" color="neutral" variant="outline" :label="t('locations.title')"

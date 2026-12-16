@@ -6,6 +6,7 @@ from web.card_data import router as card_data_router
 from web.cards import router as cards_router
 from web.collection import router as collection_router
 from web.recognition import router as recognition_router
+from web.scan import router as scan_router
 
 router = APIRouter()
 
@@ -16,5 +17,6 @@ api.include_router(card_data_router)
 api.include_router(cards_router)
 api.include_router(collection_router)
 api.include_router(recognition_router)
+api.include_router(scan_router)
 
 router.include_router(api)

@@ -53,6 +53,11 @@ CPU the first time) and afterwards only adds new printings and printings whose i
 replaced. The model (about 0.5 GB) is downloaded from Hugging Face into `/data/models` when the
 server starts.
 
+The scan page streams camera frames over a WebSocket (`/api/scan`) and adds each card held steadily
+in front of the camera to the collection; a card counts again only after it left the picture.
+Browsers allow the camera only on HTTPS or on localhost, and the proxy must pass WebSocket upgrades
+through (Traefik does by default).
+
 To measure recognition on your own photos, put them into a folder, each named after the card it
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
 `docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and

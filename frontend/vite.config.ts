@@ -8,7 +8,7 @@ export default defineConfig({
     plugins: [vue(), emberbox()],
     server: {
         proxy: {
-            '/api': {target: backend, changeOrigin: true, ws: true},
+            '/api': {target: backend, ws: true},
         },
     },
 })

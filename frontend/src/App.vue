@@ -42,6 +42,7 @@ async function logout() {
       <template v-if="session.user.value" #nav>
         <RouterLink to="/" class="nav-link">{{ t('nav.home') }}</RouterLink>
         <RouterLink to="/sammlung" class="nav-link">{{ t('nav.collection') }}</RouterLink>
+        <RouterLink to="/scannen" class="nav-link">{{ t('nav.scan') }}</RouterLink>
         <RouterLink to="/karten" class="nav-link">{{ t('nav.cards') }}</RouterLink>
       </template>
       <template v-if="session.user.value" #account>
