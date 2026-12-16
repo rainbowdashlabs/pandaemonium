@@ -18,12 +18,19 @@ class Settings(BaseSettings):
     card_sync_hours: int = 24
     tag_sync_hours: int = 168
     job_check_seconds: int = 3600
+    image_sync_hours: int = 24
+    embedding_model: str = "Qdrant/Unicom-ViT-B-32"
+    recognition_min_margin: float = 0.05
 
     model_config = SettingsConfigDict(env_file=".env")
 
     @property
     def card_data_dir(self) -> Path:
         return self.data_dir / "scryfall"
+
+    @property
+    def model_dir(self) -> Path:
+        return self.data_dir / "models"
 
     @property
     def origins(self) -> list[str]:

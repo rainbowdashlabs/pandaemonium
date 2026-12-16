@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import threading
 from datetime import timedelta
 
 import httpx
@@ -11,8 +12,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from starlette.middleware.cors import CORSMiddleware
 
+from db.cards import EMBEDDING_DIMENSIONS
 from db.engine import SessionFactory, engine
 from db.migrate import upgrade
+from recognition.embedding import FastEmbedder
+from recognition.index import build_index
 from services.card_data import sync_cards
 from services.jobs import JobKind, JobRunner
 from services.scryfall import Scryfall
@@ -32,7 +36,16 @@ logger = logging.getLogger(__name__)
 def job_intervals() -> dict[JobKind, timedelta]:
     """How often each card data job runs by itself; zero hours switch it off."""
     return {JobKind.CARDS: timedelta(hours=settings.card_sync_hours),
-            JobKind.TAGS: timedelta(hours=settings.tag_sync_hours)}
+            JobKind.TAGS: timedelta(hours=settings.tag_sync_hours),
+            JobKind.IMAGES: timedelta(hours=settings.image_sync_hours)}
+
+
+def _load_model(embedder: FastEmbedder) -> None:
+    """Downloads and loads the recognition model in the background; a failure is logged, and the first use tries again."""
+    try:
+        embedder.load()
+    except Exception:
+        logger.exception("Loading the recognition model %s failed", embedder.name)
 
 
 async def _run_due_jobs(runner: JobRunner) -> None:
@@ -57,9 +70,13 @@ async def lifespan(application: FastAPI):
         delete_expired(session)
     client = httpx.Client(timeout=httpx.Timeout(30), follow_redirects=True)
     scryfall = Scryfall(client)
+    embedder = FastEmbedder(settings.embedding_model, settings.model_dir, EMBEDDING_DIMENSIONS)
+    application.state.embedder = embedder
+    threading.Thread(target=_load_model, args=(embedder,), name="model-load", daemon=True).start()
     runner = JobRunner(SessionFactory, {
         JobKind.CARDS: lambda: sync_cards(SessionFactory, scryfall, settings.card_data_dir),
         JobKind.TAGS: lambda: sync_tags(SessionFactory, scryfall),
+        JobKind.IMAGES: lambda: build_index(SessionFactory, client, embedder),
     })
     runner.recover()
     application.state.job_runner = runner

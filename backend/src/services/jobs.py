@@ -14,10 +14,11 @@ logger = logging.getLogger(__name__)
 
 
 class JobKind(StrEnum):
-    """The card data jobs: the bulk import of cards and printings, and the tag searches."""
+    """The card data jobs: the bulk import of cards and printings, the tag searches and the image index for recognition."""
 
     CARDS = "cards"
     TAGS = "tags"
+    IMAGES = "images"
 
 
 class RunStatus(StrEnum):
@@ -100,7 +101,8 @@ class JobRunner:
     def start_due(self, intervals: dict[JobKind, timedelta]) -> list[JobKind]:
         """
         Starts every job whose last success is older than its interval; an interval of zero disables
-        it. Tags wait for the first successful card import, since they only tag known cards.
+        it. Tags and images wait for the first successful card import, since they only work on known
+        cards; at most one job starts, since jobs never run at the same time.
         """
         started = []
         now = datetime.now(UTC)
@@ -108,7 +110,7 @@ class JobRunner:
         for kind, interval in intervals.items():
             if not interval:
                 continue
-            if kind == JobKind.TAGS and not cards_imported:
+            if kind != JobKind.CARDS and not cards_imported:
                 continue
             last = self.last_success(kind)
             if (last is None or now - last >= interval) and self.start(kind):

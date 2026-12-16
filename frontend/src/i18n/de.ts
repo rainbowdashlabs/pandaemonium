@@ -173,16 +173,18 @@ export default {
         },
         cardData: {
             title: 'Kartendaten',
-            intro: 'Karten, Drucke und Bilder stammen von Scryfall. Der Import läuft täglich von selbst, die Rollen und Mechaniken wöchentlich; hier lassen sie sich auch sofort starten.',
+            intro: 'Karten, Drucke und Bilder stammen von Scryfall. Der Import und der Erkennungsindex laufen täglich von selbst, die Rollen und Mechaniken wöchentlich; hier lassen sie sich auch sofort starten. Es läuft immer nur ein Job zur Zeit.',
             cards: 'Karten',
             printings: 'Drucke',
             taggedCards: 'Karten mit Rolle oder Mechanik',
+            indexedPrintings: 'Drucke im Erkennungsindex',
             lastSuccess: 'Zuletzt erfolgreich',
             lastRun: 'Letzter Lauf',
             result: 'Ergebnis',
             error: 'Fehler',
             cardsResult: '{cards} Karten, {printings} Drucke',
             tagsResult: '{tags} Rollen und Mechaniken, {assignments} Zuordnungen',
+            imagesResult: '{embedded} Bilder aufgenommen, {failed} nicht ladbar',
             never: 'noch nie',
             running: 'läuft',
             startNow: 'Jetzt starten',
@@ -196,6 +198,10 @@ export default {
                 cards: {
                     title: 'Karten und Drucke',
                     text: 'Lädt die Bulk-Dateien von Scryfall herunter und übernimmt alle spielbaren Karten und ihre Papier-Drucke.',
+                },
+                images: {
+                    title: 'Erkennungsindex',
+                    text: 'Lädt das Bild jedes Drucks, der noch fehlt, und nimmt es in den Index auf, mit dem die Kamera Karten erkennt. Der erste Lauf dauert lange, danach kommen nur neue Drucke dazu.',
                 },
                 tags: {
                     title: 'Rollen und Mechaniken',
@@ -239,6 +245,10 @@ export default {
             quantity: 'Die Anzahl muss zwischen 1 und 9999 liegen.',
             printing: 'Dieser Druck gehört zu einer anderen Karte.',
         },
+        recognition: {
+            tooLarge: 'Das Bild ist zu groß.',
+            unreadable: 'Das Bild lässt sich nicht lesen.',
+        },
         cardList: {
             noNameColumn: 'Die CSV-Datei hat keine Spalte mit dem Kartennamen.',
             unreadable: 'Die Datei lässt sich nicht als CSV lesen.',
@@ -246,7 +256,7 @@ export default {
         cardData: {
             running: 'Dieser Import läuft schon.',
             busy: 'Gerade läuft ein anderer Import. Bitte warte, bis er fertig ist.',
-            cardsFirst: 'Erst die Karten importieren, dann die Rollen und Mechaniken.',
+            cardsFirst: 'Erst die Karten importieren, dann die Rollen, Mechaniken und den Erkennungsindex.',
         },
         user: {
             invalidName: 'Benutzernamen haben 3 bis 32 Zeichen: Buchstaben a–z, Ziffern, Punkt, Bindestrich und Unterstrich.',

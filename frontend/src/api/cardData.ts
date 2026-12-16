@@ -1,6 +1,6 @@
 import {request} from './client'
 
-export type JobKind = 'cards' | 'tags'
+export type JobKind = 'cards' | 'tags' | 'images'
 
 export interface JobRun {
     status: 'running' | 'succeeded' | 'failed'
@@ -22,6 +22,7 @@ export interface CardDataStatus {
     cards: number
     printings: number
     tagged_cards: number
+    indexed_printings: number
     jobs: Job[]
 }
 

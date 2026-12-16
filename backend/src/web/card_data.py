@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from db.cards import Card, CardTag, Printing, SyncRun
+from recognition.index import indexed_printings
 from services.jobs import JobKind, JobRunner, RunStatus
 from web.auth import AdminUser, DatabaseSession
 
@@ -48,6 +49,7 @@ class CardDataStatus(BaseModel):
     cards: int
     printings: int
     tagged_cards: int
+    indexed_printings: int
     jobs: list[JobView]
 
 
@@ -70,15 +72,16 @@ def card_data_status(request: Request, _: AdminUser, session: DatabaseSession) -
         cards=session.scalar(select(func.count()).select_from(Card)),
         printings=session.scalar(select(func.count()).select_from(Printing)),
         tagged_cards=session.scalar(select(func.count(func.distinct(CardTag.oracle_id)))),
+        indexed_printings=indexed_printings(session, request.app.state.embedder.name),
         jobs=jobs,
     )
 
 
 @router.post("/{kind}", status_code=202)
 def start_job(kind: JobKind, request: Request, _: AdminUser) -> None:
-    """Starts a card data job now; 409 while any job runs, and tags need imported cards first."""
+    """Starts a card data job now; 409 while any job runs, and tags and images need imported cards first."""
     runner = _runner(request)
-    if kind == JobKind.TAGS and runner.last_success(JobKind.CARDS) is None:
+    if kind != JobKind.CARDS and runner.last_success(JobKind.CARDS) is None:
         raise HTTPException(status_code=409, detail="cardData.cardsFirst")
     if not runner.start(kind):
         raise HTTPException(status_code=409, detail="cardData.running" if runner.is_running(kind) else "cardData.busy")

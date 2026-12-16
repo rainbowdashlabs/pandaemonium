@@ -10,6 +10,7 @@ from services.card_data import sync_cards
 from services.jobs import JobKind, JobRunner
 from tests.auth_client import app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
+from tests.recognition_fixtures import FakeEmbedder
 from tests.scryfall_fixtures import DELVER, LLANOWAR, SOL_RING, FakeScryfall
 
 
@@ -85,6 +86,7 @@ class CardDataAdminTest(DatabaseTestCase):
     def setUp(self):
         super().setUp()
         self.calls = []
+        main.app.state.embedder = FakeEmbedder()
         main.app.state.job_runner = JobRunner(SessionFactory, {
             JobKind.CARDS: lambda: self.calls.append("cards") or {"cards": 3},
             JobKind.TAGS: lambda: self.calls.append("tags") or {"ramp": 2},

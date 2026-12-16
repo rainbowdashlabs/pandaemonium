@@ -14,6 +14,10 @@ pgvector = "*"
 argon2-cffi = "*"
 httpx = "*"
 ijson = "*"
+fastembed = "*"
+opencv-python-headless = "*"
+numpy = "*"
+pillow = "*"
 
 [dev-packages]
 

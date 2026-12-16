@@ -12,9 +12,16 @@ let
     argon2-cffi
     httpx
     ijson
+    fastembed
+    opencv4
+    numpy
+    pillow
   ]);
 in
 pkgs.mkShell
 {
   packages = with pkgs; [nodejs_24 python pipenv];
+  shellHook = ''
+    unset LD_LIBRARY_PATH
+  '';
 }

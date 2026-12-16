@@ -2,9 +2,12 @@ from datetime import date, datetime
 
 from sqlalchemy import Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.model import Base
+
+EMBEDDING_DIMENSIONS = 512
 
 
 class Card(Base):
@@ -56,6 +59,26 @@ class Printing(Base):
     __table_args__ = (
         Index("ix_printing_oracle_id", "oracle_id"),
         Index("ix_printing_set_code_collector_number", "set_code", "collector_number"),
+    )
+
+
+class PrintingEmbedding(Base):
+    """
+    The embedding of a printing's image that card recognition searches, with the model that made
+    it and the image address it was made from. A row whose model or address no longer matches is
+    made anew. Kept apart from `printing`, so the daily card import never rewrites the vector index.
+    """
+
+    __tablename__ = "printing_embedding"
+
+    scryfall_id: Mapped[str] = mapped_column(ForeignKey("printing.scryfall_id", ondelete="CASCADE"), primary_key=True)
+    model: Mapped[str] = mapped_column(String(80))
+    image_url: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+
+    __table_args__ = (
+        Index("ix_printing_embedding_embedding", "embedding", postgresql_using="hnsw",
+              postgresql_ops={"embedding": "vector_cosine_ops"}),
     )
 
 

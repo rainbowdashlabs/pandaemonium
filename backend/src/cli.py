@@ -1,10 +1,14 @@
 import argparse
 import getpass
 import sys
+from pathlib import Path
 
+from db.cards import EMBEDDING_DIMENSIONS
 from db.engine import SessionFactory
 from db.migrate import upgrade
 from db.users import Role
+from recognition.embedding import FastEmbedder
+from recognition.evaluation import evaluate, report
 from services.passwords import PasswordRejected
 from services.users import UserRejected, create_user
 from web.settings import settings
@@ -28,15 +32,32 @@ def create_admin(username: str) -> int:
     return 0
 
 
+def evaluate_recognition(folder: str) -> int:
+    """Recognises the photos in a folder, named after the cards they show, and prints how well it went."""
+    path = Path(folder)
+    if not path.is_dir():
+        print(f"{folder} is no folder.", file=sys.stderr)
+        return 1
+    upgrade(settings.database_url)
+    with SessionFactory() as session:
+        print(report(evaluate(session, FastEmbedder(settings.embedding_model, settings.model_dir, EMBEDDING_DIMENSIONS), path)))
+    return 0
+
+
 def main() -> int:
     """Command line entry point: `python -m cli <command>`."""
     parser = argparse.ArgumentParser(prog="python -m cli")
     commands = parser.add_subparsers(dest="command", required=True)
     admin = commands.add_parser("create-admin", help="Create an admin account")
     admin.add_argument("username")
+    evaluation = commands.add_parser(
+        "evaluate-recognition", help="Measure card recognition on photos named after the cards they show")
+    evaluation.add_argument("folder")
     arguments = parser.parse_args()
     if arguments.command == "create-admin":
         return create_admin(arguments.username)
+    if arguments.command == "evaluate-recognition":
+        return evaluate_recognition(arguments.folder)
     return 2
 
 

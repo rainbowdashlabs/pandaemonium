@@ -23,6 +23,7 @@ const counts = computed(() => status.value ? [
     {label: t('admin.cardData.cards'), value: status.value.cards},
     {label: t('admin.cardData.printings'), value: status.value.printings},
     {label: t('admin.cardData.taggedCards'), value: status.value.tagged_cards},
+    {label: t('admin.cardData.indexedPrintings'), value: status.value.indexed_printings},
 ] : [])
 
 async function start(kind: JobKind) {
@@ -44,6 +45,9 @@ function resultText(job: Job): string {
     const counts = job.last_run?.counts ?? {}
     if (job.kind === 'cards') {
         return t('admin.cardData.cardsResult', {cards: format(counts.cards ?? 0), printings: format(counts.printings ?? 0)})
+    }
+    if (job.kind === 'images') {
+        return t('admin.cardData.imagesResult', {embedded: format(counts.embedded ?? 0), failed: format(counts.failed ?? 0)})
     }
     const assignments = Object.values(counts).reduce((sum, count) => sum + count, 0)
     return t('admin.cardData.tagsResult', {tags: Object.keys(counts).length, assignments: format(assignments)})
@@ -75,14 +79,14 @@ function statusLabel(job: Job): string {
 
     <UAlert v-if="error" color="error" variant="subtle" :title="error"/>
 
-    <div class="grid gap-3 sm:grid-cols-3">
+    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <UCard v-for="count in counts" :key="count.label">
         <p class="eyebrow m-0">{{ count.label }}</p>
         <p class="headline m-0 text-3xl">{{ count.value.toLocaleString('de-DE') }}</p>
       </UCard>
     </div>
 
-    <div v-if="status" class="grid gap-3 md:grid-cols-2">
+    <div v-if="status" class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
       <UCard v-for="job in status.jobs" :key="job.kind">
         <div class="flex flex-col gap-2">
           <div class="flex items-center justify-between gap-2">
