@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from db.cards import Card, Printing
+from db.collection import CollectionEntry
 
 SKIPPED_LAYOUTS = frozenset({
     "token", "double_faced_token", "emblem", "art_series", "planar", "scheme", "vanguard", "augment", "host",
@@ -124,6 +125,11 @@ def read_bulk(path: Path) -> Iterator[dict]:
         yield from ijson.items(file, "item", use_float=True)
 
 
+def unreferenced():
+    """The condition that no collection holds the card, so deleting it loses nobody's data."""
+    return ~exists().where(CollectionEntry.oracle_id == Card.oracle_id)
+
+
 def _batches(rows: Iterable[dict]) -> Iterator[list[dict]]:
     iterator = iter(rows)
     while batch := list(islice(iterator, BATCH)):
@@ -146,13 +152,14 @@ def import_cards(session: Session, entries: Iterable[dict], min_share: float = M
     """
     Inserts or updates every playable oracle card and returns how many there were. Cards of earlier
     imports that this one no longer contains are deleted with their printings and tags, unless the
-    import is implausibly small (`ImplausibleImport`, which rolls the whole import back).
+    import is implausibly small (`ImplausibleImport`, which rolls the whole import back) or someone
+    owns the card: a card in a collection stays, with its last known data.
     """
     now = datetime.now(UTC)
     count = _upsert(session, Card.__table__, (card_row(entry, now) for entry in entries if is_playable(entry)),
                     "oracle_id")
     _check_plausible(session, Card.__table__, count, min_share)
-    session.execute(delete(Card).where(Card.updated_at < now))
+    session.execute(delete(Card).where(Card.updated_at < now, unreferenced()))
     return count
 
 
@@ -161,8 +168,10 @@ def import_printings(session: Session, entries: Iterable[dict], min_share: float
     Inserts or updates every paper printing of a known card and returns how many there were.
     Digital-only printings are left out, since nobody scans them; printings of cards the oracle
     import skipped are left out through `known`. Printings this import no longer contains are
-    deleted, and with them cards left without any paper printing, such as Arena-only cards. Both
-    deletions wait for a plausible import, as for cards.
+    deleted unless a collection names them, and with them cards left without any paper printing,
+    such as Arena-only cards, unless someone owns them. Keeping named printings also keeps the
+    collection's slots unique, which clearing their printing could break. Both deletions wait for a
+    plausible import, as for cards.
     """
     now = datetime.now(UTC)
     known = set(session.scalars(select(Card.oracle_id)))
@@ -170,6 +179,7 @@ def import_printings(session: Session, entries: Iterable[dict], min_share: float
             if _is_card_object(entry) and "paper" in entry.get("games", ["paper"]) and _oracle_id(entry) in known)
     count = _upsert(session, Printing.__table__, rows, "scryfall_id")
     _check_plausible(session, Printing.__table__, count, min_share)
-    session.execute(delete(Printing).where(Printing.updated_at < now))
-    session.execute(delete(Card).where(~exists().where(Printing.oracle_id == Card.oracle_id)))
+    session.execute(delete(Printing).where(
+        Printing.updated_at < now, ~exists().where(CollectionEntry.printing_id == Printing.scryfall_id)))
+    session.execute(delete(Card).where(~exists().where(Printing.oracle_id == Card.oracle_id), unreferenced()))
     return count

@@ -41,6 +41,7 @@ async function logout() {
     <SiteHeader :name="t('app.name')" :subtitle="t('app.subtitle')">
       <template v-if="session.user.value" #nav>
         <RouterLink to="/" class="nav-link">{{ t('nav.home') }}</RouterLink>
+        <RouterLink to="/sammlung" class="nav-link">{{ t('nav.collection') }}</RouterLink>
         <RouterLink to="/karten" class="nav-link">{{ t('nav.cards') }}</RouterLink>
       </template>
       <template v-if="session.user.value" #account>

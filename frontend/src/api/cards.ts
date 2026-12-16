@@ -53,7 +53,7 @@ export interface CardQuery {
 }
 
 /** Builds the query string of a search, leaving out empty values. */
-export function searchParams(query: CardQuery): string {
+export function searchParams(query: object): string {
     const params = new URLSearchParams()
     for (const [key, value] of Object.entries(query)) {
         if (value !== undefined && value !== '') params.set(key, String(value))

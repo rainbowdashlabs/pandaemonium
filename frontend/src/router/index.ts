@@ -6,6 +6,8 @@ const routes: RouteRecordRaw[] = [
     {path: '/', name: 'Home', component: () => import('../views/HomeView.vue'), meta: {titleKey: 'nav.home'}},
     {path: '/anmelden', name: 'Login', component: () => import('../views/LoginView.vue'),
         meta: {titleKey: 'login.title', public: true}},
+    {path: '/sammlung', name: 'Collection', component: () => import('../views/CollectionView.vue'),
+        meta: {titleKey: 'collection.title'}},
     {path: '/karten', name: 'Cards', component: () => import('../views/CardsView.vue'),
         meta: {titleKey: 'cards.title'}},
     {path: '/konto', name: 'Account', component: () => import('../views/AccountView.vue'),

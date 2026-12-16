@@ -53,7 +53,10 @@ class Printing(Base):
     image_art_crop: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
-    __table_args__ = (Index("ix_printing_oracle_id", "oracle_id"),)
+    __table_args__ = (
+        Index("ix_printing_oracle_id", "oracle_id"),
+        Index("ix_printing_set_code_collector_number", "set_code", "collector_number"),
+    )
 
 
 class CardTag(Base):

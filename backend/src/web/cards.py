@@ -1,4 +1,3 @@
-import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
@@ -8,6 +7,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.types import String
 
 from db.cards import Card, CardTag, Printing
+from services.ids import as_uuid
 from services.tag_catalogue import BY_NAME, CATALOGUE, TagKind
 from web.auth import CurrentUser, DatabaseSession
 
@@ -69,6 +69,22 @@ def _escape_like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def name_condition(text: str):
+    """Card names containing the text, without case; `%` and `_` in the text match themselves."""
+    return Card.name.ilike(f"%{_escape_like(text)}%", escape="\\")
+
+
+def tag_condition(tag: str):
+    """Cards carrying the tag."""
+    return Card.oracle_id.in_(select(CardTag.oracle_id).where(CardTag.tag == tag))
+
+
+def identity_condition(identity: str):
+    """Cards whose colour identity lies within the letters of WUBRG given; `C` alone means colourless."""
+    allowed = sorted({letter for letter in identity.upper() if letter in COLORS})
+    return Card.color_identity.contained_by(literal(allowed, ARRAY(String(1))))
+
+
 def card_search(text: str, tag: str | None, identity: str | None) -> Select:
     """
     The cards whose name contains `text`, that carry `tag` and whose colour identity lies within
@@ -78,12 +94,11 @@ def card_search(text: str, tag: str | None, identity: str | None) -> Select:
     statement = select(Card)
     text = text.strip()
     if text:
-        statement = statement.where(Card.name.ilike(f"%{_escape_like(text)}%", escape="\\"))
+        statement = statement.where(name_condition(text))
     if tag:
-        statement = statement.where(Card.oracle_id.in_(select(CardTag.oracle_id).where(CardTag.tag == tag)))
+        statement = statement.where(tag_condition(tag))
     if identity:
-        allowed = sorted({letter for letter in identity.upper() if letter in COLORS})
-        statement = statement.where(Card.color_identity.contained_by(literal(allowed, ARRAY(String(1)))))
+        statement = statement.where(identity_condition(identity))
     lowered = func.lower(Card.name)
     needle = text.lower()
     return statement.order_by(
@@ -111,7 +126,7 @@ def search_cards(
 @router.get("/cards/{oracle_id}")
 def card_detail(oracle_id: str, _: CurrentUser, session: DatabaseSession) -> CardDetail:
     """One card with its tags and paper printings, newest first."""
-    card = session.scalar(select(Card).where(Card.oracle_id == _uuid(oracle_id)))
+    card = session.scalar(select(Card).where(Card.oracle_id == parse_uuid(oracle_id)))
     if card is None:
         raise HTTPException(status_code=404, detail="card.notFound")
     tags = session.scalars(select(CardTag.tag).where(CardTag.oracle_id == card.oracle_id).order_by(CardTag.tag)).all()
@@ -135,9 +150,9 @@ def list_tags(_: CurrentUser, session: DatabaseSession) -> list[TagView]:
             for definition in CATALOGUE]
 
 
-def _uuid(text: str) -> str:
+def parse_uuid(text: str) -> str:
     """The id in canonical form; anything that is no UUID cannot be a card, hence 404."""
-    try:
-        return str(uuid.UUID(text))
-    except ValueError:
+    parsed = as_uuid(text)
+    if parsed is None:
         raise HTTPException(status_code=404, detail="card.notFound")
+    return parsed

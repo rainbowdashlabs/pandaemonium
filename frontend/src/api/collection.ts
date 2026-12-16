@@ -1,0 +1,76 @@
+import type {CardSummary} from './cards'
+import {searchParams} from './cards'
+import {request} from './client'
+
+export interface Location {
+    id: number
+    name: string
+    cards: number
+}
+
+/** Copies of a card in the collection. */
+export interface Entry {
+    id: number
+    card: CardSummary
+    quantity: number
+    foil: boolean
+    location_id: number | null
+    location: string | null
+    printing_id: string | null
+    set_code: string | null
+    updated_at: string
+}
+
+export interface EntryPage {
+    total_entries: number
+    total_cards: number
+    entries: Entry[]
+}
+
+/** What the collection list filters by; `location` is an id or `none`. */
+export interface CollectionQuery {
+    q?: string
+    tag?: string
+    identity?: string
+    location?: string
+    limit?: number
+    offset?: number
+}
+
+export interface ImportLine {
+    oracle_id: string
+    name: string
+    quantity: number
+    foil: boolean
+    printing_id: string | null
+}
+
+/** What a card list contains; with `applied` it is in the collection now. */
+export interface ImportResult {
+    applied: boolean
+    cards: number
+    lines: ImportLine[]
+    unmatched: string[]
+}
+
+export const fetchLocations = () => request<Location[]>('GET', '/locations')
+export const createLocation = (name: string) => request<Location>('POST', '/locations', {name})
+export const renameLocation = (id: number, name: string) => request<Location>('PATCH', `/locations/${id}`, {name})
+export const deleteLocation = (id: number) => request<void>('DELETE', `/locations/${id}`)
+
+export const fetchCollection = (query: CollectionQuery) =>
+    request<EntryPage>('GET', `/collection?${searchParams(query)}`)
+
+export const addToCollection = (entry: {
+    oracle_id: string, quantity: number, location_id: number | null, foil: boolean,
+}) => request<Entry>('POST', '/collection', entry)
+
+/** Changes quantity or location; quantity 0 removes the entry and returns null. */
+export const changeEntry = (id: number, change: { quantity?: number, location_id?: number | null }) =>
+    request<Entry | null>('PATCH', `/collection/${id}`, change)
+
+export const removeEntry = (id: number) => request<void>('DELETE', `/collection/${id}`)
+
+/** Reads a card list; with `apply` its cards are added to the collection. */
+export const importList = (content: string, locationId: number | null, apply: boolean) =>
+    request<ImportResult>('POST', '/collection/import', {content, location_id: locationId, apply})
