@@ -1,6 +1,5 @@
 from datetime import UTC, datetime, timedelta
 
-from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 import main
@@ -9,7 +8,7 @@ from db.engine import SessionFactory
 from db.users import AppUser, Role, UserSession
 from services.sessions import delete_expired
 from services.throttle import LoginThrottle
-from tests.auth_client import PASSWORD, app_client, make_user, signed_in
+from tests.auth_client import PASSWORD, AppClient, app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
 
 
@@ -142,7 +141,7 @@ class ThrottleTest(DatabaseTestCase):
 class CsrfTest(DatabaseTestCase):
     def test_changing_requests_without_the_app_header_are_refused(self):
         make_user("alice")
-        with TestClient(main.app) as client:
+        with AppClient(main.app) as client:
             response = client.post("/api/auth/login", json={"username": "alice", "password": PASSWORD})
             self.assertEqual(403, response.status_code)
             self.assertEqual("auth.missingHeader", response.json()["detail"])

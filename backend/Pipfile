@@ -12,6 +12,8 @@ alembic = "*"
 psycopg = {extras = ["binary"], version = "*"}
 pgvector = "*"
 argon2-cffi = "*"
+httpx = "*"
+ijson = "*"
 
 [dev-packages]
 

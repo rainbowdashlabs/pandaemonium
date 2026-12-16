@@ -22,7 +22,10 @@ useHead({
 
 const accountItems = computed(() => [[
   {label: t('nav.account'), icon: 'i-lucide-user-cog', to: '/konto'},
-  ...(session.isAdmin.value ? [{label: t('nav.users'), icon: 'i-lucide-users', to: '/admin/nutzer'}] : []),
+  ...(session.isAdmin.value ? [
+    {label: t('nav.users'), icon: 'i-lucide-users', to: '/admin/nutzer'},
+    {label: t('nav.cardData'), icon: 'i-lucide-database', to: '/admin/kartendaten'},
+  ] : []),
 ], [
   {label: t('nav.logout'), icon: 'i-lucide-log-out', onSelect: logout},
 ]])
@@ -38,6 +41,7 @@ async function logout() {
     <SiteHeader :name="t('app.name')" :subtitle="t('app.subtitle')">
       <template v-if="session.user.value" #nav>
         <RouterLink to="/" class="nav-link">{{ t('nav.home') }}</RouterLink>
+        <RouterLink to="/karten" class="nav-link">{{ t('nav.cards') }}</RouterLink>
       </template>
       <template v-if="session.user.value" #account>
         <UDropdownMenu :items="accountItems">

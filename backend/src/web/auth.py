@@ -51,9 +51,11 @@ class PasswordChange(BaseModel):
 
 
 def current_user(request: Request, session: DatabaseSession) -> AppUser:
-    """Dependency: the signed-in user, else 401."""
+    """Dependency: the signed-in user, else 401. The cleanup of a stale session is committed before
+    the 401, which would otherwise roll it back."""
     user = resolve_session(session, request.cookies.get(COOKIE))
     if user is None:
+        session.commit()
         raise HTTPException(status_code=401, detail="auth.required")
     return user
 

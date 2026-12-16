@@ -1,0 +1,143 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import Select, case, func, literal, select
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.types import String
+
+from db.cards import Card, CardTag, Printing
+from services.tag_catalogue import BY_NAME, CATALOGUE, TagKind
+from web.auth import CurrentUser, DatabaseSession
+
+router = APIRouter(tags=["cards"])
+
+COLORS = "WUBRG"
+
+
+class CardSummary(BaseModel):
+    """A card in a list."""
+
+    oracle_id: str
+    name: str
+    mana_cost: str
+    mana_value: float
+    type_line: str
+    color_identity: list[str]
+    image_normal: str | None
+    image_art_crop: str | None
+
+    @classmethod
+    def of(cls, card: Card) -> "CardSummary":
+        return cls(oracle_id=card.oracle_id, name=card.name, mana_cost=card.mana_cost, mana_value=card.mana_value,
+                   type_line=card.type_line, color_identity=card.color_identity, image_normal=card.image_normal,
+                   image_art_crop=card.image_art_crop)
+
+
+class PrintingView(BaseModel):
+    scryfall_id: str
+    set_code: str
+    set_name: str
+    collector_number: str
+    image_normal: str | None
+
+
+class CardDetail(CardSummary):
+    """A card with everything the detail view shows."""
+
+    oracle_text: str
+    keywords: list[str]
+    legalities: dict[str, str]
+    edhrec_rank: int | None
+    tags: list[str]
+    printings: list[PrintingView]
+
+
+class CardPage(BaseModel):
+    total: int
+    cards: list[CardSummary]
+
+
+class TagView(BaseModel):
+    name: str
+    kind: TagKind
+    cards: int
+
+
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def card_search(text: str, tag: str | None, identity: str | None) -> Select:
+    """
+    The cards whose name contains `text`, that carry `tag` and whose colour identity lies within
+    `identity` (letters of WUBRG; `C` for colourless only; empty for no filter), ordered exact match first, then names
+    starting with the text, then alphabetically.
+    """
+    statement = select(Card)
+    text = text.strip()
+    if text:
+        statement = statement.where(Card.name.ilike(f"%{_escape_like(text)}%", escape="\\"))
+    if tag:
+        statement = statement.where(Card.oracle_id.in_(select(CardTag.oracle_id).where(CardTag.tag == tag)))
+    if identity:
+        allowed = sorted({letter for letter in identity.upper() if letter in COLORS})
+        statement = statement.where(Card.color_identity.contained_by(literal(allowed, ARRAY(String(1)))))
+    lowered = func.lower(Card.name)
+    needle = text.lower()
+    return statement.order_by(
+        case((lowered == needle, 0), (lowered.like(f"{_escape_like(needle)}%", escape="\\"), 1), else_=2),
+        Card.name,
+    )
+
+
+@router.get("/cards")
+def search_cards(
+        _: CurrentUser, session: DatabaseSession,
+        q: Annotated[str, Query(max_length=200)] = "",
+        tag: Annotated[str | None, Query(max_length=48)] = None,
+        identity: Annotated[str | None, Query(max_length=5, pattern="^[WUBRGCwubrgc]*$")] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 40,
+        offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+) -> CardPage:
+    """Searches the cards by name, tag and colour identity, a page at a time."""
+    statement = card_search(q, tag, identity)
+    total = session.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
+    cards = session.scalars(statement.limit(limit).offset(offset)).all()
+    return CardPage(total=total, cards=[CardSummary.of(card) for card in cards])
+
+
+@router.get("/cards/{oracle_id}")
+def card_detail(oracle_id: str, _: CurrentUser, session: DatabaseSession) -> CardDetail:
+    """One card with its tags and paper printings, newest first."""
+    card = session.scalar(select(Card).where(Card.oracle_id == _uuid(oracle_id)))
+    if card is None:
+        raise HTTPException(status_code=404, detail="card.notFound")
+    tags = session.scalars(select(CardTag.tag).where(CardTag.oracle_id == card.oracle_id).order_by(CardTag.tag)).all()
+    printings = session.scalars(select(Printing).where(Printing.oracle_id == card.oracle_id)
+                                .order_by(Printing.released_at.desc().nulls_last(), Printing.set_code)).all()
+    summary = CardSummary.of(card).model_dump()
+    return CardDetail(
+        **summary, oracle_text=card.oracle_text, keywords=card.keywords, legalities=card.legalities,
+        edhrec_rank=card.edhrec_rank, tags=[tag for tag in tags if tag in BY_NAME],
+        printings=[PrintingView(scryfall_id=printing.scryfall_id, set_code=printing.set_code,
+                                set_name=printing.set_name, collector_number=printing.collector_number,
+                                image_normal=printing.image_normal) for printing in printings],
+    )
+
+
+@router.get("/tags")
+def list_tags(_: CurrentUser, session: DatabaseSession) -> list[TagView]:
+    """The tag catalogue with how many cards carry each tag."""
+    counts = dict(session.execute(select(CardTag.tag, func.count()).group_by(CardTag.tag)).all())
+    return [TagView(name=definition.name, kind=definition.kind, cards=counts.get(definition.name, 0))
+            for definition in CATALOGUE]
+
+
+def _uuid(text: str) -> str:
+    """The id in canonical form; anything that is no UUID cannot be a card, hence 404."""
+    try:
+        return str(uuid.UUID(text))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="card.notFound")

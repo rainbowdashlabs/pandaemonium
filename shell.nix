@@ -11,6 +11,7 @@ let
     pgvector
     argon2-cffi
     httpx
+    ijson
   ]);
 in
 pkgs.mkShell

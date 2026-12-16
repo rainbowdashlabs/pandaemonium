@@ -1,5 +1,9 @@
+import asyncio
 import contextlib
 import logging
+from datetime import timedelta
+
+import httpx
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -9,7 +13,11 @@ from starlette.middleware.cors import CORSMiddleware
 
 from db.engine import SessionFactory, engine
 from db.migrate import upgrade
+from services.card_data import sync_cards
+from services.jobs import JobKind, JobRunner
+from services.scryfall import Scryfall
 from services.sessions import delete_expired
+from services.tag_sync import sync_tags
 from web.app import router
 from web.bootstrap import create_first_admin
 from web.csrf import RequireAppHeader
@@ -21,14 +29,46 @@ configure_logging()
 logger = logging.getLogger(__name__)
 
 
+def job_intervals() -> dict[JobKind, timedelta]:
+    """How often each card data job runs by itself; zero hours switch it off."""
+    return {JobKind.CARDS: timedelta(hours=settings.card_sync_hours),
+            JobKind.TAGS: timedelta(hours=settings.tag_sync_hours)}
+
+
+async def _run_due_jobs(runner: JobRunner) -> None:
+    """Starts due card data jobs now and then once per check interval; a failed check is logged and retried."""
+    while True:
+        try:
+            await asyncio.to_thread(runner.start_due, job_intervals())
+        except Exception:
+            logger.exception("Checking for due card data jobs failed")
+        await asyncio.sleep(settings.job_check_seconds)
+
+
 @contextlib.asynccontextmanager
-async def lifespan(_: FastAPI):
-    """Migrates the database to the newest schema, creates the first admin if needed and drops expired sessions."""
+async def lifespan(application: FastAPI):
+    """
+    Migrates the database to the newest schema, creates the first admin if needed, drops expired
+    sessions and keeps the card data current in the background.
+    """
     upgrade(settings.database_url)
     with SessionFactory.begin() as session:
         create_first_admin(session)
         delete_expired(session)
+    client = httpx.Client(timeout=httpx.Timeout(30), follow_redirects=True)
+    scryfall = Scryfall(client)
+    runner = JobRunner(SessionFactory, {
+        JobKind.CARDS: lambda: sync_cards(SessionFactory, scryfall, settings.card_data_dir),
+        JobKind.TAGS: lambda: sync_tags(SessionFactory, scryfall),
+    })
+    runner.recover()
+    application.state.job_runner = runner
+    checker = asyncio.create_task(_run_due_jobs(runner))
     yield
+    checker.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await checker
+    client.close()
     engine.dispose()
 
 

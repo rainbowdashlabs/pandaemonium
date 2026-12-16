@@ -15,8 +15,15 @@ class Settings(BaseSettings):
     data_dir: Path = _DATA
     database_url: str = "postgresql+psycopg://pandaemonium:pandaemonium@localhost:5433/pandaemonium"
     cors_origins: str = ""
+    card_sync_hours: int = 24
+    tag_sync_hours: int = 168
+    job_check_seconds: int = 3600
 
     model_config = SettingsConfigDict(env_file=".env")
+
+    @property
+    def card_data_dir(self) -> Path:
+        return self.data_dir / "scryfall"
 
     @property
     def origins(self) -> list[str]:

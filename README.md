@@ -19,6 +19,9 @@ Postgres database with the [pgvector](https://github.com/pgvector/pgvector) exte
 | `DATA_DIR` | `/data` in the image | Downloaded card data and model files |
 | `CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from elsewhere |
 | `LOG_FORMAT` | `json` in the image | `json` writes ECS JSON lines to stdout |
+| `CARD_SYNC_HOURS` | `24` | How often cards and printings are imported from Scryfall; `0` switches it off |
+| `TAG_SYNC_HOURS` | `168` | How often roles and mechanics are fetched from Scryfall's search; `0` switches it off |
+| `JOB_CHECK_SECONDS` | `3600` | How often the server checks whether a card data job is due |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | empty | Creates the first admin while no user exists; ignored afterwards |
 | `FORWARDED_ALLOW_IPS` | `*` in the image | Proxies whose `X-Forwarded-*` headers are trusted; the login throttle counts per client address, so narrow it when the port is reachable without the proxy, and let the proxy replace any `X-Forwarded-For` the client sent (Traefik's default unless `forwardedHeaders.trustedIPs` is set) |
 
@@ -28,9 +31,19 @@ There is no sign-up. The first admin comes from `ADMIN_USERNAME` and `ADMIN_PASS
 `docker compose exec app python -m cli create-admin <name>`. Admins create further users and
 admins on the user management page.
 
+### Card data
+
+Cards, printings and images come from Scryfall's bulk files, imported once a day; the roles and
+mechanics (ramp, removal, tokens, …) come from one Scryfall search per tag, once a week, at the two
+searches per second Scryfall allows, which takes about ten minutes. Admins can start both on the
+card data page; the two never run at the same time. Cards legal in no format (playtest, tutorial
+and joke cards) and cards without a paper printing (Arena-only cards) are left out. An import far
+smaller than the data already there fails instead of deleting cards. Card images are loaded from
+Scryfall, not stored.
+
 ### Volumes
 
-- `/data`: card data downloads and model files; can be rebuilt but takes time.
+- `/data`: Scryfall's bulk files (about 80 MB) and model files; can be rebuilt but takes time.
 - The database volume holds users, collections and decks.
 
 ## Development

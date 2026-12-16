@@ -16,13 +16,24 @@ def make_user(username: str, role: Role = Role.USER, password: str = PASSWORD) -
         return create_user(session, username, password, role).id
 
 
-def app_client() -> TestClient:
+class AppClient(TestClient):
     """
-    A client that sends the header every changing request needs. It runs without the app's lifespan,
-    since `DatabaseTestCase` migrates the database itself; `with` closes it.
+    A test client whose `with` only closes it and never runs the app's lifespan: `DatabaseTestCase`
+    migrates the database itself, and the lifespan would replace test doubles in `app.state` with
+    jobs that reach the real Scryfall.
     """
+
+    def __enter__(self) -> "AppClient":
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.close()
+
+
+def app_client() -> AppClient:
+    """A client that sends the header every changing request needs."""
     web.auth.throttle = LoginThrottle(per_address=20, per_username=5, window_seconds=900)
-    return TestClient(main.app, headers={"X-Requested-With": "pandaemonium"})
+    return AppClient(main.app, headers={"X-Requested-With": "pandaemonium"})
 
 
 def signed_in(username: str, password: str = PASSWORD) -> TestClient:
