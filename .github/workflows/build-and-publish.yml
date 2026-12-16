@@ -56,7 +56,7 @@ jobs:
           context: .
           push: ${{ github.event_name != 'pull_request' }}
           load: ${{ github.event_name == 'pull_request' }}
-          tags: ${{ github.event_name == 'pull_request' && 'decksmith:pr' || steps.meta.outputs.tags }}
+          tags: ${{ github.event_name == 'pull_request' && 'pandaemonium:pr' || steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             COMMIT=${{ steps.stamp.outputs.commit }}
@@ -68,17 +68,17 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           docker network create smoke
-          docker run -d --name smoke-db --network smoke -e POSTGRES_USER=decksmith -e POSTGRES_PASSWORD=decksmith \
-            -e POSTGRES_DB=decksmith pgvector/pgvector:pg17
-          until docker exec smoke-db pg_isready -U decksmith -d decksmith; do sleep 1; done
+          docker run -d --name smoke-db --network smoke -e POSTGRES_USER=pandaemonium -e POSTGRES_PASSWORD=pandaemonium \
+            -e POSTGRES_DB=pandaemonium pgvector/pgvector:pg17
+          until docker exec smoke-db pg_isready -U pandaemonium -d pandaemonium; do sleep 1; done
           docker run -d --name smoke --network smoke -p 8000:8000 \
-            -e DATABASE_URL=postgresql+psycopg://decksmith:decksmith@smoke-db:5432/decksmith decksmith:pr
+            -e DATABASE_URL=postgresql+psycopg://pandaemonium:pandaemonium@smoke-db:5432/pandaemonium pandaemonium:pr
           for attempt in $(seq 1 60); do
             sleep 1
             curl -fs http://127.0.0.1:8000/api/health && break
           done
           curl -fs http://127.0.0.1:8000/api/health
-          curl -fs http://127.0.0.1:8000/ | grep -q '<title>Decksmith'
+          curl -fs http://127.0.0.1:8000/ | grep -q '<title>Pandaemonium'
           curl -fs -D - -o /dev/null http://127.0.0.1:8000/decks | grep -qi "x-robots-tag: noindex"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/nope)" = 404
           docker rm -f smoke smoke-db

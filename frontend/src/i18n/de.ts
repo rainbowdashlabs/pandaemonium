@@ -1,6 +1,6 @@
 export default {
     app: {
-        name: 'Decksmith',
+        name: 'Pandaemonium',
         subtitle: 'Sammlung und Deckbau',
     },
     nav: {
@@ -21,7 +21,7 @@ export default {
         user: 'Nutzer',
     },
     home: {
-        title: 'Willkommen bei Decksmith',
+        title: 'Willkommen bei Pandaemonium',
         text: 'Erfasse deine Magic-Karten mit der Kamera und baue Decks aus dem, was du besitzt.',
     },
     login: {
@@ -68,7 +68,7 @@ export default {
     footer: {
         source: 'Quellcode',
         cardData: 'Kartendaten und Bilder von Scryfall.',
-        fanContent: 'Decksmith ist inoffizieller Fan Content gemäß der Fan Content Policy und wird von Wizards of the Coast weder unterstützt noch gefördert. Teile der Materialien sind Eigentum von Wizards of the Coast. ©Wizards of the Coast LLC.',
+        fanContent: 'Pandaemonium ist inoffizieller Fan Content gemäß der Fan Content Policy und wird von Wizards of the Coast weder unterstützt noch gefördert. Teile der Materialien sind Eigentum von Wizards of the Coast. ©Wizards of the Coast LLC.',
     },
     notFound: {
         title: 'Diese Seite gibt es nicht.',

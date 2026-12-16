@@ -1,21 +1,21 @@
-# Decksmith
+# Pandaemonium
 
 Scan your Magic: The Gathering cards with a webcam and build decks from the cards you own.
 
 ## Running it
 
-The image `ghcr.io/rainbowdashlabs/decksmith` holds the backend and the built frontend. It needs a
+The image `ghcr.io/rainbowdashlabs/pandaemonium` holds the backend and the built frontend. It needs a
 Postgres database with the [pgvector](https://github.com/pgvector/pgvector) extension, for example
 `pgvector/pgvector:pg17`. The schema is migrated on every start.
 
 - `compose.yml` runs the app with its database locally on port 8080.
-- `compose.prod.yml` is a template for a server behind Traefik (`DECKSMITH_HOST`, `POSTGRES_PASSWORD`).
+- `compose.prod.yml` is a template for a server behind Traefik (`PANDAEMONIUM_HOST`, `POSTGRES_PASSWORD`).
 
 ### Environment
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | `postgresql+psycopg://decksmith:decksmith@localhost:5433/decksmith` | Database connection |
+| `DATABASE_URL` | `postgresql+psycopg://pandaemonium:pandaemonium@localhost:5433/pandaemonium` | Database connection |
 | `DATA_DIR` | `/data` in the image | Downloaded card data and model files |
 | `CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from elsewhere |
 | `LOG_FORMAT` | `json` in the image | `json` writes ECS JSON lines to stdout |
@@ -48,7 +48,7 @@ direnv allow
 
 ## Attribution
 
-Card data and images come from [Scryfall](https://scryfall.com). Decksmith is unofficial Fan Content
+Card data and images come from [Scryfall](https://scryfall.com). Pandaemonium is unofficial Fan Content
 permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials
 used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
 

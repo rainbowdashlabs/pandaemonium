@@ -18,9 +18,9 @@ COPY backend/Pipfile backend/Pipfile.lock ./
 RUN pipenv sync --system && pip uninstall -y pipenv
 
 FROM runtime AS production
-LABEL org.opencontainers.image.title="Decksmith" \
+LABEL org.opencontainers.image.title="Pandaemonium" \
       org.opencontainers.image.description="Magic: The Gathering collection scanner and deck builder" \
-      org.opencontainers.image.source="https://github.com/rainbowdashlabs/decksmith" \
+      org.opencontainers.image.source="https://github.com/rainbowdashlabs/pandaemonium" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 WORKDIR /app
 
@@ -31,9 +31,9 @@ ENV DATA_DIR=/data \
     LOG_FORMAT=json \
     FORWARDED_ALLOW_IPS="*"
 RUN mkdir -p /data \
- && useradd --system --uid 10001 decksmith \
- && chown -R decksmith:decksmith /app /data
-USER decksmith
+ && useradd --system --uid 10001 pandaemonium \
+ && chown -R pandaemonium:pandaemonium /app /data
+USER pandaemonium
 VOLUME ["/data"]
 
 EXPOSE 8000

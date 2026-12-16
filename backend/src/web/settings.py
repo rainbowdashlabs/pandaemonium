@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     """
 
     data_dir: Path = _DATA
-    database_url: str = "postgresql+psycopg://decksmith:decksmith@localhost:5433/decksmith"
+    database_url: str = "postgresql+psycopg://pandaemonium:pandaemonium@localhost:5433/pandaemonium"
     cors_origins: str = ""
 
     model_config = SettingsConfigDict(env_file=".env")

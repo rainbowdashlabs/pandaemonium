@@ -13,13 +13,13 @@ jobs:
       postgres:
         image: pgvector/pgvector:pg17
         env:
-          POSTGRES_USER: decksmith
-          POSTGRES_PASSWORD: decksmith
-          POSTGRES_DB: decksmith_test
+          POSTGRES_USER: pandaemonium
+          POSTGRES_PASSWORD: pandaemonium
+          POSTGRES_DB: pandaemonium_test
         ports:
           - 5433:5432
         options: >-
-          --health-cmd "pg_isready -U decksmith -d decksmith_test"
+          --health-cmd "pg_isready -U pandaemonium -d pandaemonium_test"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30

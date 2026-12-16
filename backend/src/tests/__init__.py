@@ -1,8 +1,8 @@
 """
-Backend tests. They run against their own database, `decksmith_test` in the development container,
+Backend tests. They run against their own database, `pandaemonium_test` in the development container,
 which every test run rebuilds from the migrations; `TEST_DATABASE_URL` points elsewhere.
 """
 import os
 
 os.environ["DATABASE_URL"] = os.environ.get(
-    "TEST_DATABASE_URL", "postgresql+psycopg://decksmith:decksmith@localhost:5433/decksmith_test")
+    "TEST_DATABASE_URL", "postgresql+psycopg://pandaemonium:pandaemonium@localhost:5433/pandaemonium_test")

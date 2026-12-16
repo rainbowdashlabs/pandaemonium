@@ -3,13 +3,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 HEADER = "x-requested-with"
-VALUE = "decksmith"
+VALUE = "pandaemonium"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 class RequireAppHeader(BaseHTTPMiddleware):
     """
-    Refuses changing API requests without `X-Requested-With: decksmith`. A foreign page cannot set
+    Refuses changing API requests without `X-Requested-With: pandaemonium`. A foreign page cannot set
     that header on a cross-site request without a CORS preflight the server does not allow, so
     together with the `SameSite=Lax` cookie this blocks cross-site request forgery.
     """

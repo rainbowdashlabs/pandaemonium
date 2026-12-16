@@ -32,7 +32,7 @@ class LoginTest(DatabaseTestCase):
         make_user("alice")
         with app_client() as client:
             client.post("/api/auth/login", json={"username": "alice", "password": PASSWORD})
-            token = client.cookies.get("decksmith_session")
+            token = client.cookies.get("pandaemonium_session")
         with SessionFactory() as session:
             stored = session.scalars(select(UserSession.token_hash)).all()
         self.assertEqual(1, len(stored))

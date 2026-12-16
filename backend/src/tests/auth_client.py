@@ -22,7 +22,7 @@ def app_client() -> TestClient:
     since `DatabaseTestCase` migrates the database itself; `with` closes it.
     """
     web.auth.throttle = LoginThrottle(per_address=20, per_username=5, window_seconds=900)
-    return TestClient(main.app, headers={"X-Requested-With": "decksmith"})
+    return TestClient(main.app, headers={"X-Requested-With": "pandaemonium"})
 
 
 def signed_in(username: str, password: str = PASSWORD) -> TestClient:

@@ -1,1 +1,1 @@
-CREATE DATABASE decksmith_test;
+CREATE DATABASE pandaemonium_test;

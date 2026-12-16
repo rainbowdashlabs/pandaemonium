@@ -5,7 +5,7 @@ MIN_LENGTH = 12
 MAX_LENGTH = 256
 
 _hasher = PasswordHasher()
-_DUMMY_HASH = _hasher.hash("decksmith-timing-equaliser")
+_DUMMY_HASH = _hasher.hash("pandaemonium-timing-equaliser")
 
 
 class PasswordRejected(ValueError):

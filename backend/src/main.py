@@ -32,7 +32,7 @@ async def lifespan(_: FastAPI):
     engine.dispose()
 
 
-app = FastAPI(title="Decksmith", lifespan=lifespan)
+app = FastAPI(title="Pandaemonium", lifespan=lifespan)
 
 if settings.origins:
     app.add_middleware(

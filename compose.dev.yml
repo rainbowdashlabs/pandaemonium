@@ -2,16 +2,16 @@ services:
   db:
     image: pgvector/pgvector:pg17
     environment:
-      POSTGRES_USER: decksmith
-      POSTGRES_PASSWORD: decksmith
-      POSTGRES_DB: decksmith
+      POSTGRES_USER: pandaemonium
+      POSTGRES_PASSWORD: pandaemonium
+      POSTGRES_DB: pandaemonium
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
       - db_dev:/var/lib/postgresql/data
       - ./docker/create-test-database.sql:/docker-entrypoint-initdb.d/create-test-database.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U decksmith -d decksmith"]
+      test: ["CMD-SHELL", "pg_isready -U pandaemonium -d pandaemonium"]
       interval: 2s
       timeout: 5s
       retries: 30
@@ -28,7 +28,7 @@ services:
       - "8080:8000"
     environment:
       DATA_DIR: /data
-      DATABASE_URL: postgresql+psycopg://decksmith:decksmith@db:5432/decksmith
+      DATABASE_URL: postgresql+psycopg://pandaemonium:pandaemonium@db:5432/pandaemonium
       FORWARDED_ALLOW_IPS: 127.0.0.1
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}

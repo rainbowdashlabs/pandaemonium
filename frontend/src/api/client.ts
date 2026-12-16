@@ -17,7 +17,7 @@ export function onSessionEnded(handler: () => void): void {
  * every changing request, and returns the parsed JSON (undefined for an empty answer).
  */
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = {'X-Requested-With': 'decksmith'}
+    const headers: Record<string, string> = {'X-Requested-With': 'pandaemonium'}
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const response = await fetch(`/api${path}`, {
         method,

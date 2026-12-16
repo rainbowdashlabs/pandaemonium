@@ -3,8 +3,8 @@ import {buildInfo, formatBuiltAt} from '@emberbox/ui'
 import {onMounted, ref} from 'vue'
 import {t} from '../i18n'
 
-/** Where the source code of Decksmith lives; the footer also carries the attribution Scryfall and the Fan Content Policy ask for. */
-const SOURCE = 'https://github.com/rainbowdashlabs/decksmith'
+/** Where the source code of Pandaemonium lives; the footer also carries the attribution Scryfall and the Fan Content Policy ask for. */
+const SOURCE = 'https://github.com/rainbowdashlabs/pandaemonium'
 const year = new Date(buildInfo.builtAt).getUTCFullYear() || new Date().getUTCFullYear()
 const builtAt = ref('')
 onMounted(() => {

@@ -12,7 +12,7 @@ from services.sessions import LIFETIME, delete_expired, end_session, resolve_ses
 from services.throttle import LoginThrottle
 from services.users import find_user, normalise_username, set_password
 
-COOKIE = "decksmith_session"
+COOKIE = "pandaemonium_session"
 
 throttle = LoginThrottle(per_address=20, per_username=5, window_seconds=15 * 60)
 

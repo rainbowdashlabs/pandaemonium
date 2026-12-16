@@ -15,7 +15,7 @@ FRONTEND="$ROOT/frontend"
 BACKEND="$ROOT/backend"
 PORT_BACKEND="${PORT_BACKEND:-8000}"
 DEV_COMPOSE=(docker compose -f "$ROOT/compose.dev.yml")
-DB_CONTAINER=decksmith-dev-db
+DB_CONTAINER=pandaemonium-dev-db
 
 run() {
     if [ -f "$ROOT/.envrc" ] && command -v direnv >/dev/null 2>&1; then
@@ -78,18 +78,18 @@ case "$cmd" in
     db-up)
         if ! docker container inspect "$DB_CONTAINER" >/dev/null 2>&1; then
             docker run -d --name "$DB_CONTAINER" -p 127.0.0.1:5433:5432 \
-                -e POSTGRES_USER=decksmith -e POSTGRES_PASSWORD=decksmith -e POSTGRES_DB=decksmith \
-                -v decksmith-dev-db:/var/lib/postgresql/data \
+                -e POSTGRES_USER=pandaemonium -e POSTGRES_PASSWORD=pandaemonium -e POSTGRES_DB=pandaemonium \
+                -v pandaemonium-dev-db:/var/lib/postgresql/data \
                 -v "$ROOT/docker/create-test-database.sql:/docker-entrypoint-initdb.d/create-test-database.sql:ro" \
                 pgvector/pgvector:pg17 >/dev/null
         else
             docker start "$DB_CONTAINER" >/dev/null
         fi
-        until docker exec "$DB_CONTAINER" psql -U decksmith -d decksmith_test -c "SELECT 1" >/dev/null 2>&1; do sleep 1; done
+        until docker exec "$DB_CONTAINER" psql -U pandaemonium -d pandaemonium_test -c "SELECT 1" >/dev/null 2>&1; do sleep 1; done
         echo "Postgres is up on localhost:5433"
         ;;
     db-down)       docker stop "$DB_CONTAINER" >/dev/null ;;
-    db-reset)      docker rm -f "$DB_CONTAINER" >/dev/null; docker volume rm -f decksmith-dev-db >/dev/null ;;
+    db-reset)      docker rm -f "$DB_CONTAINER" >/dev/null; docker volume rm -f pandaemonium-dev-db >/dev/null ;;
 
     fe-build)      fe; run npm run build "$@" ;;
     fe-typecheck)  fe; run npx vue-tsc -b "$@" ;;
@@ -116,7 +116,7 @@ case "$cmd" in
         ;;
     be-lock)       cd "$BACKEND"; run pipenv lock "$@" ;;
 
-    docker-build)     cd "$ROOT"; docker build -t decksmith:dev . "$@" ;;
+    docker-build)     cd "$ROOT"; docker build -t pandaemonium:dev . "$@" ;;
     docker-app)       cd "$ROOT"; docker compose up -d --build "$@" ;;
     docker-app-down)  cd "$ROOT"; docker compose down "$@" ;;
     docker-dev)       "${DEV_COMPOSE[@]}" up --build "$@" ;;
