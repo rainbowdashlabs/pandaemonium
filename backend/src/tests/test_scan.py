@@ -62,3 +62,15 @@ class ScanTrackerTest(unittest.TestCase):
         tracker = ScanTracker(min_margin=0.05)
         frames = [seen("a")] * 3 + [seen("a", margin=0.01, edges=False)] * 2 + [seen("a")] * 3
         self.assertEqual(["none", "none", "accepted"] + ["none"] * 5, self.events(tracker, frames))
+
+    def test_a_lying_card_with_wandering_guesses_is_suggested_once(self):
+        tracker = ScanTracker(min_margin=0.05)
+        frames = ([seen("a", margin=0.01)] * 3 + [seen("b", margin=0.01)] * 4 + [seen("c", margin=0.02)] * 4
+                  + [seen("a", margin=0.01)] * 4)
+        self.assertEqual(["none", "none", "review"] + ["none"] * 12, self.events(tracker, frames))
+
+    def test_after_a_review_the_next_card_counts_once_the_slot_was_empty(self):
+        tracker = ScanTracker(min_margin=0.05)
+        frames = [seen("a", margin=0.01)] * 3 + [seen(None)] * 2 + [seen("b", margin=0.01)] * 3
+        self.assertEqual(["none", "none", "review", "none", "none", "none", "none", "review"],
+                         self.events(tracker, frames))
