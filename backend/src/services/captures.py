@@ -17,10 +17,11 @@ JPEG_QUALITY = 90
 SURROUND_SUFFIX = "-surround"
 COUNTED = "counted"
 PICKED = "picked"
+CHECKED = "checked"
 DISMISSED = "dismissed"
 OPEN = "open"
 SUPERSEDED = "superseded"
-OUTCOMES = (COUNTED, PICKED, DISMISSED, OPEN, SUPERSEDED)
+OUTCOMES = (COUNTED, PICKED, CHECKED, DISMISSED, OPEN, SUPERSEDED)
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +65,8 @@ def store_capture(session: Session, root: Path, user_id: int, recognition: Recog
     capture = ScanCapture(
         id=capture_id, user_id=user_id, captured_at=now, path=relative.as_posix(), surround_path=surround_path,
         outcome=outcome,
-        oracle_id=best.oracle_id if best is not None and outcome == COUNTED else None,
-        printing_id=printing_id if outcome == COUNTED else None, foil=foil,
+        oracle_id=best.oracle_id if best is not None and outcome in (COUNTED, CHECKED) else None,
+        printing_id=printing_id if outcome in (COUNTED, CHECKED) else None, foil=foil,
         similarity=best.similarity if best is not None else None, margin=recognition.margin,
         read_name=recognition.read_name, read_confidence=recognition.read_confidence,
         name_similarity=recognition.name_similarity,
@@ -124,13 +125,14 @@ def supersede_capture(session: Session, user_id: int, capture_id: str) -> None:
 
 def label_capture(session: Session, user_id: int, capture_id: str, oracle_id: str | None, *,
                   printing_id: str | None = None, foil: bool = False, entry_id: int | None = None,
-                  deck_id: int | None = None) -> ScanCapture:
+                  deck_id: int | None = None, checked: bool = False) -> ScanCapture:
     """
     Answers an open review: the card picked (with the printing and finish booked and where it went)
-    labels the capture as picked; no card labels it as dismissed. Only open captures can be answered.
+    labels the capture as picked, or as checked when it only counted for a deck check (`checked`);
+    no card labels it as dismissed. Only open captures can be answered.
     """
     capture = open_capture(session, user_id, capture_id)
-    capture.outcome = PICKED if oracle_id else DISMISSED
+    capture.outcome = (CHECKED if checked else PICKED) if oracle_id else DISMISSED
     capture.oracle_id, capture.printing_id, capture.foil = oracle_id, printing_id, foil
     capture.entry_id, capture.deck_id = entry_id, deck_id
     return capture
