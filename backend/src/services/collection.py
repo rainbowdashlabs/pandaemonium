@@ -105,3 +105,35 @@ def change_entry(session: Session, entry: CollectionEntry, quantity: int | None,
             return twin
         entry.location_id = location_id
     return entry
+
+
+def merge_printings(session: Session, user_id: int, oracle_id: str, location_id: int | None) -> list[CollectionEntry]:
+    """
+    Merges all entries of a card at one location into one entry without a printing per finish
+    (foil stays apart from non-foil), so reprints booked as different printings become one line.
+    The location must be the user's; more than MAX_QUANTITY copies in one entry are refused.
+    Returns the entries that hold the cards afterwards.
+    """
+    own_location(session, user_id, location_id)
+    entries = session.scalars(select(CollectionEntry).where(
+        CollectionEntry.user_id == user_id, CollectionEntry.oracle_id == oracle_id,
+        CollectionEntry.location_id.is_(None) if location_id is None else CollectionEntry.location_id == location_id,
+    ).order_by(CollectionEntry.id)).all()
+    merged = []
+    for foil in (False, True):
+        group = [entry for entry in entries if entry.foil == foil]
+        if not group:
+            continue
+        keeper = next((entry for entry in group if entry.printing_id is None), group[0])
+        total = sum(entry.quantity for entry in group)
+        if total > MAX_QUANTITY:
+            raise CollectionRejected("collection.quantity")
+        keeper.quantity = total
+        keeper.printing_id = None
+        keeper.updated_at = datetime.now(UTC)
+        for entry in group:
+            if entry is not keeper:
+                session.delete(entry)
+        merged.append(keeper)
+    session.flush()
+    return merged

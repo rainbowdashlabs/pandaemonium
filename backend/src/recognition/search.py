@@ -9,6 +9,7 @@ from db.cards import Card, Printing, PrintingEmbedding
 from recognition.detection import find_card, guide_crop
 from recognition.embedding import Embedder
 from recognition.sheet import find_sheet
+from services.deck_rules import is_basic_type_line
 
 NEIGHBOURS = 200
 EDGE_SEARCH_WIDTH = 960
@@ -26,6 +27,12 @@ class Candidate:
     set_code: str
     collector_number: str
     image_normal: str | None
+    type_line: str = ""
+
+    @property
+    def basic_land(self) -> bool:
+        """Whether the card is a basic land, whose printing is always kept to show its artwork."""
+        return is_basic_type_line(self.type_line)
 
 
 @dataclass(frozen=True)
@@ -52,18 +59,18 @@ def nearest_cards(session: Session, vector: list[float], model: str) -> tuple[li
     distance = PrintingEmbedding.embedding.cosine_distance(vector)
     rows = session.execute(
         select(Printing.scryfall_id, Printing.oracle_id, Printing.set_code, Printing.collector_number,
-               Printing.image_normal, Card.name, distance)
+               Printing.image_normal, Card.name, Card.type_line, distance)
         .select_from(PrintingEmbedding)
         .join(Printing, Printing.scryfall_id == PrintingEmbedding.scryfall_id)
         .join(Card, Card.oracle_id == Printing.oracle_id)
         .where(PrintingEmbedding.model == model)
         .order_by(distance).limit(NEIGHBOURS)).all()
     candidates: dict[str, Candidate] = {}
-    for scryfall_id, oracle_id, set_code, number, image, name, cosine_distance in rows:
+    for scryfall_id, oracle_id, set_code, number, image, name, type_line, cosine_distance in rows:
         if oracle_id not in candidates:
             candidates[oracle_id] = Candidate(oracle_id=oracle_id, name=name, similarity=1 - float(cosine_distance),
                                               printing_id=scryfall_id, set_code=set_code, collector_number=number,
-                                              image_normal=image)
+                                              image_normal=image, type_line=type_line)
             if len(candidates) == CARDS:
                 break
     found = list(candidates.values())

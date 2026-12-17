@@ -69,6 +69,12 @@ setup mode checks distance, tilt, sharpness, light and glare on an empty sheet b
 Single sheets printed before the colour patches moved between the markers still work, but without
 colour balance; print a new one.
 
+Scans book cards without a printing by default, so reprints with the same artwork share one entry;
+the scan page's "Druck merken" switch (remembered per browser) books the most similar printing
+instead. Basic lands always keep their printing, to show which artworks one owns. In the
+collection, "Drucke zusammenfassen" merges a card's entries at one location into one without a
+printing (foil stays apart).
+
 To measure recognition on your own photos, put them into a folder, each named after the card it
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
 `docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and

@@ -147,3 +147,15 @@ class SheetScanTest(unittest.TestCase):
             scan.observe("single", [seen("a")])
         events = [scan.observe("grid", [seen("a"), empty_slot()])[1] for _ in range(3)]
         self.assertEqual([0, 0, 1], [len(found) for found in events])
+
+
+class CandidateTest(unittest.TestCase):
+    def test_basic_lands_are_known_by_their_type_line(self):
+        def candidate(type_line: str) -> Candidate:
+            return Candidate(oracle_id="o", name="n", similarity=0.9, printing_id="p", set_code="s",
+                             collector_number="1", image_normal=None, type_line=type_line)
+
+        self.assertTrue(candidate("Basic Land — Forest").basic_land)
+        self.assertTrue(candidate("Basic Snow Land — Island").basic_land)
+        self.assertFalse(candidate("Land — Forest Island").basic_land)
+        self.assertFalse(candidate("Creature — Elf Druid").basic_land)

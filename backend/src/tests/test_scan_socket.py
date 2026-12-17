@@ -40,7 +40,7 @@ class ScanSocketTest(DatabaseTestCase):
 
     def test_a_held_card_is_added_once_at_the_location(self):
         box = self.alice.post("/api/locations", json={"name": "Box"}).json()["id"]
-        with self.alice.websocket_connect(f"/api/scan?location={box}", headers=ORIGIN) as socket:
+        with self.alice.websocket_connect(f"/api/scan?location={box}&printing=keep", headers=ORIGIN) as socket:
             messages = []
             for _ in range(5):
                 socket.send_bytes(self.elves)
@@ -55,6 +55,32 @@ class ScanSocketTest(DatabaseTestCase):
         self.assertEqual([(LLANOWAR, 1, box, "m19")],
                          [(entry["card"]["oracle_id"], entry["quantity"], entry["location_id"], entry["set_code"])
                           for entry in entries])
+
+    def test_without_keeping_printings_cards_are_booked_without_one(self):
+        with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
+            for _ in range(3):
+                socket.send_bytes(self.elves)
+                message = socket.receive_json()
+        self.assertFalse(message["added"][0]["card"]["basic_land"])
+        self.assertIsNone(message["added"][0]["set_code"])
+        entries = self.alice.get("/api/collection").json()["entries"]
+        self.assertEqual([(LLANOWAR, None)], [(entry["card"]["oracle_id"], entry["printing_id"]) for entry in entries])
+
+    def test_switching_the_printing_mode_keeps_the_counted_cards(self):
+        sheet = render_sheet(GRID, {0: card_image(IMAGE_SEEDS["m19"])})
+        frame = cv2.imencode(".jpg", photograph_sheet(sheet, size=(1600, 900), tilt=0.03))[1].tobytes()
+        with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
+            added = []
+            for index in range(6):
+                if index == 3:
+                    socket.send_text('{"printing": "keep"}')
+                socket.send_bytes(frame)
+                added += socket.receive_json()["added"]
+            socket.send_text('{"printing": "sometimes"}')
+            with self.assertRaises(WebSocketDisconnect) as raised:
+                socket.receive_json()
+        self.assertEqual(1008, raised.exception.code)
+        self.assertEqual([None], [card["set_code"] for card in added])
 
     def test_unreadable_frames_are_reported_and_the_scan_goes_on(self):
         with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:

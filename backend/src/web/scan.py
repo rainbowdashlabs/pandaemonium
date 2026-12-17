@@ -1,3 +1,4 @@
+import json
 import uuid
 from dataclasses import replace
 from urllib.parse import urlsplit
@@ -59,7 +60,17 @@ def _allowed_user_id(websocket: WebSocket, location_id: int | None) -> int | Non
 def _candidate(candidate: Candidate) -> dict:
     return {"oracle_id": candidate.oracle_id, "name": candidate.name, "similarity": round(candidate.similarity, 4),
             "printing_id": candidate.printing_id, "set_code": candidate.set_code,
-            "image_normal": candidate.image_normal}
+            "image_normal": candidate.image_normal, "basic_land": candidate.basic_land}
+
+
+def _printing_mode(text: str | None) -> str | None:
+    """The booking mode of a text message `{"printing": "keep" | "none"}`, None for anything else."""
+    try:
+        message = json.loads(text or "")
+    except ValueError:
+        return None
+    mode = message.get("printing") if isinstance(message, dict) else None
+    return mode if mode in ("keep", "none") else None
 
 
 def _location(value: str | None) -> int | None:
@@ -109,21 +120,24 @@ def _recognise_slots(session, embedder, frame,
     return name, recognitions, prints
 
 
-def _scan_frame(user_id: int, location_id: int | None, data: bytes, embedder, scan: SheetScan) -> dict:
+def _scan_frame(user_id: int, location_id: int | None, data: bytes, embedder, scan: SheetScan,
+                keep_printing: bool) -> dict:
     """
     Recognises one frame, feeds the per-slot trackers and, for each accepted card, adds one copy
-    of its most similar printing to the collection. Returns the message for the scan page.
+    to the collection: of its most similar printing with `keep_printing` or for a basic land, else
+    without a printing, so reprints of a card share one entry. Returns the message for the scan page.
     """
     frame = decode_image(data)
     if frame is None:
         return {"type": "error", "detail": "recognition.unreadable"}
     try:
-        return _scan_recognised(user_id, location_id, frame, embedder, scan)
+        return _scan_recognised(user_id, location_id, frame, embedder, scan, keep_printing)
     except CollectionRejected as rejected:
         return {"type": "error", "detail": str(rejected)}
 
 
-def _scan_recognised(user_id: int, location_id: int | None, frame, embedder, scan: SheetScan) -> dict:
+def _scan_recognised(user_id: int, location_id: int | None, frame, embedder, scan: SheetScan,
+                     keep_printing: bool) -> dict:
     """The body of `_scan_frame` in one transaction: a rejected add rolls back every add of the frame."""
     with SessionFactory.begin() as session:
         template, recognitions, prints = _recognise_slots(session, embedder, frame, scan)
@@ -132,9 +146,10 @@ def _scan_recognised(user_id: int, location_id: int | None, frame, embedder, sca
         for decision in decisions:
             if decision.event == ScanEvent.ACCEPTED:
                 best = decision.candidates[0]
-                entry = add_cards(session, user_id, best.oracle_id, 1, location_id, best.printing_id)
+                printing_id = best.printing_id if keep_printing or best.basic_land else None
+                entry = add_cards(session, user_id, best.oracle_id, 1, location_id, printing_id)
                 added.append({"slot": decision.slot, "entry_id": entry.id, "quantity": entry.quantity,
-                              "card": _candidate(best)})
+                              "set_code": best.set_code if printing_id else None, "card": _candidate(best)})
             else:
                 reviews.append({"slot": decision.slot, "review_id": str(uuid.uuid4()),
                                 "candidates": [_candidate(candidate) for candidate in decision.candidates]})
@@ -171,10 +186,12 @@ async def scan(websocket: WebSocket) -> None:
     without a sheet), the cards just added to the collection at the session's location (`added`)
     and the cards to choose by hand (`reviews`), each naming its slot; or why a frame could not be
     handled (`error`). The location is the query parameter
-    `location` (an id; missing for none). With `mode=setup` nothing is scanned: each frame of an
+    `location` (an id; missing for none). Cards are booked without a printing unless
+    `printing=keep` (basic lands always keep theirs); a text message `{"printing": "keep" | "none"}`
+    switches this mid-scan without losing which cards were counted. With `mode=setup` nothing is scanned: each frame of an
     empty scan sheet is answered with the camera setup checks (`setup`). The session must be signed in and the page served from
     this host or an allowed origin; each frame checks the session again, so a sign-out or
-    deactivation ends the scan. A text message ends it as well.
+    deactivation ends the scan. Any other text message ends it as well.
     """
     if not _trusted_origin(websocket):
         await websocket.close(code=POLICY_VIOLATION)
@@ -190,6 +207,7 @@ async def scan(websocket: WebSocket) -> None:
         return
     await websocket.accept()
     setup = websocket.query_params.get("mode") == "setup"
+    keep_printing = websocket.query_params.get("printing") == "keep"
     scan_state = SheetScan(settings.recognition_min_margin)
     embedder = websocket.app.state.embedder
     try:
@@ -199,8 +217,12 @@ async def scan(websocket: WebSocket) -> None:
                 return
             data = message.get("bytes")
             if data is None:
-                await websocket.close(code=POLICY_VIOLATION)
-                return
+                printing = _printing_mode(message.get("text"))
+                if printing is None:
+                    await websocket.close(code=POLICY_VIOLATION)
+                    return
+                keep_printing = printing == "keep"
+                continue
             if len(data) > MAX_IMAGE_BYTES:
                 await websocket.close(code=TOO_BIG)
                 return
@@ -211,6 +233,6 @@ async def scan(websocket: WebSocket) -> None:
                 await websocket.send_json(await run_in_threadpool(_setup_frame, data))
             else:
                 await websocket.send_json(await run_in_threadpool(_scan_frame, user_id, location_id, data, embedder,
-                                                                  scan_state))
+                                                                  scan_state, keep_printing))
     except WebSocketDisconnect:
         return

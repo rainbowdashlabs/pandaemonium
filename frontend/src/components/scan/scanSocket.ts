@@ -6,6 +6,7 @@ export interface ScanCard {
     printing_id: string
     set_code: string
     image_normal: string | null
+    basic_land: boolean
 }
 
 /** What a slot shows: nothing, a card not decided yet, a counted card, or a card sent to review. */
@@ -25,7 +26,7 @@ export interface FrameMessage {
     height: number
     template: string | null
     slots: ScanSlot[]
-    added: { slot: number, entry_id: number, quantity: number, card: ScanCard }[]
+    added: { slot: number, entry_id: number, quantity: number, set_code: string | null, card: ScanCard }[]
     reviews: { slot: number, review_id: string, candidates: ScanCard[] }[]
 }
 
@@ -52,13 +53,14 @@ export type ScanMessage =
     | FrameMessage
     | { type: 'error', detail: string }
 
-/** The address of the scan socket on this host for a location (or none), scanning or checking the camera setup. */
+/** The address of the scan socket on this host for a location (or none), scanning (with or without keeping printings) or checking the camera setup. */
 export function scanUrl(location: Pick<Location, 'protocol' | 'host'>, locationId: number | null,
-                        mode: 'scan' | 'setup' = 'scan'): string {
+                        mode: 'scan' | 'setup' = 'scan', keepPrinting = false): string {
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
     const params = new URLSearchParams()
     if (locationId !== null) params.set('location', String(locationId))
     if (mode === 'setup') params.set('mode', 'setup')
+    if (keepPrinting) params.set('printing', 'keep')
     const query = params.toString()
     return `${scheme}://${location.host}/api/scan${query ? `?${query}` : ''}`
 }
@@ -80,4 +82,24 @@ export function beep(context: AudioContext, frequency = 880, seconds = 0.12): vo
     oscillator.connect(gain).connect(context.destination)
     oscillator.start()
     oscillator.stop(context.currentTime + seconds)
+}
+
+const KEEP_PRINTING_KEY = 'pandaemonium.scan.keepPrinting'
+
+/** Whether this browser keeps printings when scanning; off unless switched on before. */
+export function loadKeepPrinting(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): boolean {
+    try {
+        return storage?.getItem(KEEP_PRINTING_KEY) === 'true'
+    } catch {
+        return false
+    }
+}
+
+/** Remembers in this browser whether printings are kept when scanning. */
+export function saveKeepPrinting(value: boolean, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): void {
+    try {
+        storage?.setItem(KEEP_PRINTING_KEY, String(value))
+    } catch {
+        return
+    }
 }

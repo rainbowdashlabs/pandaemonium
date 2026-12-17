@@ -17,7 +17,7 @@ describe('containPlacement', () => {
 })
 
 const CORNERS: [number, number][] = [[0, 0], [10, 0], [10, 14], [0, 14]]
-const ELVES: ScanCard = {oracle_id: 'o', name: 'Llanowar Elves', similarity: 0.9, printing_id: 'p', set_code: 'm19', image_normal: null}
+const ELVES: ScanCard = {oracle_id: 'o', name: 'Llanowar Elves', similarity: 0.9, printing_id: 'p', set_code: 'm19', image_normal: null, basic_land: false}
 
 describe('slotOutlines', () => {
     const slots: ScanSlot[] = [

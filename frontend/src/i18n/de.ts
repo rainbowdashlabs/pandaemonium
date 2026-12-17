@@ -58,6 +58,8 @@ export default {
         less: 'Eine weniger',
         more: 'Eine mehr',
         remove: 'Entfernen',
+        mergePrintings: 'Drucke zusammenfassen',
+        merged: 'Alle Drucke von {name} an diesem Lagerort stehen jetzt in einer Zeile.',
         empty: 'Hier liegen noch keine Karten. Füge Karten hinzu oder importiere eine Liste.',
         import: {
             title: 'Importieren',
@@ -80,6 +82,8 @@ export default {
         start: 'Kamera starten',
         stop: 'Beenden',
         sound: 'Ton an oder aus',
+        keepPrinting: 'Druck merken',
+        keepPrintingHint: 'Aus: alle Drucke einer Karte landen in einer Zeile. Standardländer behalten immer ihren Druck.',
         idle: 'Die Kamera ist aus. Halte die Karte gut ausgeleuchtet in den gestrichelten Rahmen.',
         unavailable: 'Dieser Browser gibt die Kamera nicht frei. Die Kamera geht nur über HTTPS oder auf localhost.',
         denied: 'Der Zugriff auf die Kamera wurde nicht erlaubt.',
@@ -481,6 +485,8 @@ export default {
             notFound: 'Diesen Eintrag gibt es nicht mehr.',
             quantity: 'Die Anzahl muss zwischen 1 und 9999 liegen.',
             printing: 'Dieser Druck gehört zu einer anderen Karte.',
+            basicLand: 'Standardländer behalten ihre Drucke, damit die Artworks sichtbar bleiben.',
+            conflict: 'Die Sammlung hat sich gerade geändert. Bitte noch einmal versuchen.',
         },
         builder: {
             commanderMissing: 'Lege zuerst einen Commander fest.',

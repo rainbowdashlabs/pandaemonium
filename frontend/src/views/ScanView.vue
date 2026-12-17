@@ -5,7 +5,7 @@ import {addToCollection, changeEntry, fetchLocations, type Location} from '../ap
 import LocationSelect from '../components/collection/LocationSelect.vue'
 import CheckStatus from '../components/checks/CheckStatus.vue'
 import {containPlacement, type Outline, slotOutlines} from '../components/scan/overlay'
-import {beep, guideRect, type ScanCard, type ScanMessage, scanUrl, type SetupMessage} from '../components/scan/scanSocket'
+import {beep, guideRect, type ScanCard, type ScanMessage, scanUrl, type SetupMessage, loadKeepPrinting, saveKeepPrinting} from '../components/scan/scanSocket'
 import {i18n, t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
 
@@ -17,6 +17,7 @@ interface Added {
     entryId: number
     quantity: number
     card: ScanCard
+    setCode: string | null
     undone: boolean
 }
 
@@ -37,6 +38,7 @@ const best = ref<ScanCard | null>(null)
 const added = ref<Added[]>([])
 const reviews = ref<Review[]>([])
 const sound = ref(true)
+const keepPrinting = ref(loadKeepPrinting())
 const mode = ref<'scan' | 'setup'>('scan')
 const setup = ref<SetupMessage | null>(null)
 
@@ -100,11 +102,12 @@ function connect() {
     closeSocket()
     waiting = false
     setup.value = null
-    const current = new WebSocket(scanUrl(window.location, location.value, mode.value))
+    const current = new WebSocket(scanUrl(window.location, location.value, mode.value, keepPrinting.value))
     current.binaryType = 'arraybuffer'
     socket = current
     current.onopen = () => {
         if (socket !== current) return
+        sendPrintingMode()
         status.value = 'scanning'
         scheduleFrame()
     }
@@ -179,7 +182,8 @@ function handle(message: ScanMessage) {
     best.value = onSheet ? null : message.slots[0]?.best ?? null
     draw(slotOutlines(message.slots, onSheet), message.width, message.height, !onSheet)
     for (const card of message.added) {
-        added.value.unshift({entryId: card.entry_id, quantity: card.quantity, card: card.card, undone: false})
+        added.value.unshift({entryId: card.entry_id, quantity: card.quantity, card: card.card, setCode: card.set_code,
+            undone: false})
         for (const entry of added.value) if (entry.entryId === card.entry_id) entry.quantity = card.quantity
     }
     for (const review of message.reviews) {
@@ -253,8 +257,8 @@ async function undo(entry: Added) {
 async function choose(review: Review, card: ScanCard) {
     try {
         const entry = await addToCollection({oracle_id: card.oracle_id, quantity: 1, location_id: review.locationId,
-            foil: false, printing_id: card.printing_id})
-        added.value.unshift({entryId: entry.id, quantity: entry.quantity, card, undone: false})
+            foil: false, printing_id: keepPrinting.value || card.basic_land ? card.printing_id : undefined})
+        added.value.unshift({entryId: entry.id, quantity: entry.quantity, card, setCode: entry.set_code, undone: false})
         reviews.value = reviews.value.filter(other => other.id !== review.id)
     } catch (failure) {
         toast.add({title: errorMessage(failure), color: 'error'})
@@ -264,6 +268,16 @@ async function choose(review: Review, card: ScanCard) {
 function dismiss(review: Review) {
     reviews.value = reviews.value.filter(other => other.id !== review.id)
 }
+
+/** Sets the open socket's booking mode to the switch, which may have changed while it was connecting. */
+function sendPrintingMode() {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({printing: keepPrinting.value ? 'keep' : 'none'}))
+}
+
+watch(keepPrinting, value => {
+    saveKeepPrinting(value)
+    sendPrintingMode()
+})
 
 watch([location, mode], () => {
     if (running.value) connect()
@@ -315,6 +329,7 @@ onBeforeUnmount(() => {
         <UButton :icon="mode === 'setup' ? 'i-lucide-scan-line' : 'i-lucide-settings-2'" color="neutral" variant="outline"
                  :label="mode === 'setup' ? t('scan.toScan') : t('scan.toSetup')" @click="mode = mode === 'setup' ? 'scan' : 'setup'"/>
         <UButton to="/scannen/vorlage" icon="i-lucide-printer" color="neutral" variant="outline" :label="t('templates.link')"/>
+        <USwitch v-model="keepPrinting" :label="t('scan.keepPrinting')" :description="t('scan.keepPrintingHint')"/>
         <UButton :icon="sound ? 'i-lucide-volume-2' : 'i-lucide-volume-x'" color="neutral" variant="ghost"
                  :aria-label="t('scan.sound')" :aria-pressed="sound" @click="sound = !sound"/>
       </div>
@@ -370,7 +385,7 @@ onBeforeUnmount(() => {
               <img v-if="entry.card.image_normal" :src="entry.card.image_normal" alt="" class="h-12 rounded-sm"/>
               <span class="flex min-w-0 grow flex-col">
                 <span class="truncate font-medium">{{ entry.card.name }}</span>
-                <span class="text-xs text-muted">{{ entry.card.set_code.toUpperCase() }}</span>
+                <span v-if="entry.setCode" class="text-xs text-muted">{{ entry.setCode.toUpperCase() }}</span>
               </span>
               <UButton v-if="!entry.undone" size="sm" color="neutral" variant="ghost" icon="i-lucide-undo-2"
                        :aria-label="t('scan.undo')" @click="undo(entry)"/>

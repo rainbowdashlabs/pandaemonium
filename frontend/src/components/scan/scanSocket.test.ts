@@ -1,11 +1,13 @@
 import {describe, expect, it} from 'vitest'
-import {guideRect, scanUrl} from './scanSocket'
+import {guideRect, loadKeepPrinting, saveKeepPrinting, scanUrl} from './scanSocket'
 
 describe('scan socket helpers', () => {
     it('builds the socket address from the page', () => {
         expect(scanUrl({protocol: 'https:', host: 'cards.example'}, 3)).toBe('wss://cards.example/api/scan?location=3')
         expect(scanUrl({protocol: 'http:', host: 'localhost:5173'}, null)).toBe('ws://localhost:5173/api/scan')
         expect(scanUrl({protocol: 'http:', host: 'h'}, 2, 'setup')).toBe('ws://h/api/scan?location=2&mode=setup')
+        expect(scanUrl({protocol: 'http:', host: 'h'}, null, 'setup')).toBe('ws://h/api/scan?mode=setup')
+        expect(scanUrl({protocol: 'http:', host: 'h'}, null, 'scan', true)).toBe('ws://h/api/scan?printing=keep')
     })
 
     it('puts the guide in the centre in card proportions', () => {
@@ -13,5 +15,18 @@ describe('scan socket helpers', () => {
         expect(rect.height).toBeCloseTo(648)
         expect(rect.width / rect.height).toBeCloseTo(488 / 680)
         expect(rect.x + rect.width / 2).toBeCloseTo(640)
+    })
+})
+
+describe('keepPrinting', () => {
+    it('is off by default, remembered, and off when storage fails', () => {
+        const store = new Map<string, string>()
+        const storage = {getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value)}
+        expect(loadKeepPrinting(storage)).toBe(false)
+        saveKeepPrinting(true, storage)
+        expect(loadKeepPrinting(storage)).toBe(true)
+        const broken = {getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') }}
+        expect(loadKeepPrinting(broken)).toBe(false)
+        expect(() => saveKeepPrinting(true, broken)).not.toThrow()
     })
 })
