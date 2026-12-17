@@ -1,6 +1,7 @@
 import {onBeforeUnmount, ref} from 'vue'
 import {createPairing, currentPairing, endPairing, type Pairing, watchUrl} from '../api/pairing'
 import type {RtcSignal} from './livePicture'
+import {RETRY_ATTEMPTS, retryDelay} from './retry'
 
 /** What the page does with its watching socket: what to send once it is open, and what to do with each message. */
 export interface PairingHandlers {
@@ -14,13 +15,19 @@ export interface PairingHandlers {
  * Pairs a phone with the scan page: starts a pairing, watches it over a socket (the phone's
  * answers arrive as they would from the page's own camera), sends where and how cards are booked,
  * and ends it again. Leaving the page only stops watching: the pairing goes on while the phone
- * stays, and `resume` watches it again when the page opens. `ended` is called when the pairing
- * ends other than by `unpair` (the phone gone, expired, refused).
+ * stays, and `resume` watches it again when the page opens. A watching socket that is lost
+ * without the pairing ending (a restart of the server, a network gap) is opened again after
+ * `retryDelay`, as long as the pairing is still the user's current one, up to RETRY_ATTEMPTS tries
+ * in a row (`reconnecting` meanwhile). `ended` is called when the pairing ends other than by
+ * `unpair` (the phone gone, expired, refused, or not to be reached again).
  */
 export function usePhonePairing(handlers: PairingHandlers) {
     const pairing = ref<Pairing | null>(null)
     const phoneConnected = ref(false)
+    const reconnecting = ref(false)
     let socket: WebSocket | null = null
+    let attempts = 0
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
 
     /** Starts a pairing and watches it; throws when the pairing cannot be created. */
     async function pair() {
@@ -37,13 +44,19 @@ export function usePhonePairing(handlers: PairingHandlers) {
     }
 
     function follow(found: Pairing) {
+        const [keepTrying, stillReconnecting] = [attempts, reconnecting.value]
         finish()
+        attempts = keepTrying
+        reconnecting.value = stillReconnecting
         pairing.value = found
         phoneConnected.value = false
         const current = new WebSocket(watchUrl(window.location, found.token))
         socket = current
         current.onopen = () => {
-            if (socket === current) handlers.opened(text => send(text))
+            if (socket !== current) return
+            attempts = 0
+            reconnecting.value = false
+            handlers.opened(text => send(text))
         }
         current.onmessage = event => {
             if (socket !== current) return
@@ -54,8 +67,30 @@ export function usePhonePairing(handlers: PairingHandlers) {
             else handlers.answered(message)
         }
         current.onclose = () => {
-            if (socket === current) endedByItself()
+            if (socket === current) rejoin(found.token)
         }
+    }
+
+    /** Waits, then watches the pairing again if it is still the user's current one; ends it once that is out of reach. */
+    function rejoin(token: string) {
+        socket = null
+        phoneConnected.value = false
+        if (attempts >= RETRY_ATTEMPTS) {
+            endedByItself()
+            return
+        }
+        reconnecting.value = true
+        retryTimer = setTimeout(async () => {
+            if (pairing.value?.token !== token) return
+            try {
+                const found = await currentPairing()
+                if (pairing.value?.token !== token) return
+                if (found?.token === token) follow(found)
+                else endedByItself()
+            } catch {
+                rejoin(token)
+            }
+        }, retryDelay(attempts++))
     }
 
     /** Sends a text message on the watching socket, if it is open. */
@@ -69,6 +104,9 @@ export function usePhonePairing(handlers: PairingHandlers) {
     }
 
     function finish() {
+        clearTimeout(retryTimer)
+        attempts = 0
+        reconnecting.value = false
         const previous = socket
         socket = null
         pairing.value = null
@@ -85,5 +123,5 @@ export function usePhonePairing(handlers: PairingHandlers) {
 
     onBeforeUnmount(finish)
 
-    return {pairing, phoneConnected, pair, resume, unpair, send}
+    return {pairing, phoneConnected, reconnecting, pair, resume, unpair, send}
 }

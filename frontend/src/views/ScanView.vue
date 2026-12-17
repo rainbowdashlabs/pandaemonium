@@ -121,7 +121,7 @@ const phone = usePhonePairing({
     signalled: signal => void viewer?.handle(signal).catch(() => undefined),
     ended: () => toast.add({title: t('scan.pairingEnded'), color: 'warning'}),
 })
-const {pairing, phoneConnected} = phone
+const {pairing, phoneConnected, reconnecting} = phone
 const liveShown = ref(false)
 const liveFailed = ref(false)
 const LIVE_RETRIES = 3
@@ -418,6 +418,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <UAlert v-if="status === 'reconnecting' || reconnecting" color="info" variant="subtle" :title="t('scan.reconnecting')"/>
     <UAlert v-if="status === 'unavailable'" color="warning" variant="subtle" :title="t('scan.unavailable')"/>
     <UAlert v-if="status === 'denied'" color="warning" variant="subtle" :title="t('scan.denied')"/>
     <UAlert v-if="status === 'closed'" color="warning" variant="subtle" :title="t('scan.closed')"/>

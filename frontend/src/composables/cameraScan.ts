@@ -1,10 +1,12 @@
 import {onBeforeUnmount, type Ref, ref} from 'vue'
+import {RETRY_ATTEMPTS, retryDelay} from './retry'
 
 const MAX_WIDTH = 1600
 const FRAME_INTERVAL_MS = 333
+const POLICY_VIOLATION = 1008
 
-/** Where a camera scan stands: not started, opening the camera, sending frames, or why it cannot. */
-export type CameraStatus = 'idle' | 'starting' | 'scanning' | 'unavailable' | 'denied' | 'closed'
+/** Where a camera scan stands: not started, opening the camera, sending frames, connecting again after a lost connection, or why it cannot. */
+export type CameraStatus = 'idle' | 'starting' | 'scanning' | 'reconnecting' | 'unavailable' | 'denied' | 'closed'
 
 /** What a camera scan does with its socket: where it connects, and what happens when it opens and answers. */
 export interface CameraScanHandlers {
@@ -21,7 +23,9 @@ interface TorchCapabilities extends MediaTrackCapabilities {
  * The camera and frame loop of a scan page: opens the rear camera into `video`, connects the
  * socket and sends one frame (scaled to MAX_WIDTH, JPEG) about every FRAME_INTERVAL_MS, always
  * waiting for the answer to the last one. `reconnect` swaps the socket while the camera keeps
- * running; the handlers of a replaced socket do nothing. The torch can be switched where the
+ * running; the handlers of a replaced socket do nothing. A socket that is lost (not refused by
+ * the server, code 1008) is opened again while the camera keeps running, after `retryDelay`, up to
+ * RETRY_ATTEMPTS tries in a row; then the scan counts as closed. The torch can be switched where the
  * camera offers one. While the camera runs the screen is kept on where the browser allows it.
  * Everything stops when the page goes away.
  */
@@ -36,6 +40,8 @@ export function useCameraScan(video: Ref<HTMLVideoElement | null>, handlers: Cam
     let lastSent = 0
     let nextFrame: ReturnType<typeof setTimeout> | undefined
     let disposed = false
+    let attempts = 0
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
     let wakeLock: WakeLockSentinel | null = null
     const capture = document.createElement('canvas')
 
@@ -110,6 +116,7 @@ export function useCameraScan(video: Ref<HTMLVideoElement | null>, handlers: Cam
         socket = current
         current.onopen = () => {
             if (socket !== current) return
+            attempts = 0
             handlers.opened?.(text => send(text))
             status.value = 'scanning'
             scheduleFrame()
@@ -120,9 +127,16 @@ export function useCameraScan(video: Ref<HTMLVideoElement | null>, handlers: Cam
             handlers.answered(JSON.parse(event.data as string))
             scheduleFrame()
         }
-        current.onclose = () => {
+        current.onclose = event => {
             if (socket !== current) return
             socket = null
+            if (running.value && !disposed && event.code !== POLICY_VIOLATION && attempts < RETRY_ATTEMPTS) {
+                status.value = 'reconnecting'
+                retryTimer = setTimeout(() => {
+                    if (running.value) reconnect()
+                }, retryDelay(attempts++))
+                return
+            }
             if (running.value) status.value = 'closed'
             running.value = false
             releaseCamera()
@@ -193,6 +207,8 @@ export function useCameraScan(video: Ref<HTMLVideoElement | null>, handlers: Cam
     function stop() {
         running.value = false
         clearTimeout(nextFrame)
+        clearTimeout(retryTimer)
+        attempts = 0
         closeSocket()
         releaseCamera()
         status.value = 'idle'

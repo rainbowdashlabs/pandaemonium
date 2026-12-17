@@ -86,6 +86,7 @@ async function start() {
     </p>
     <UAlert v-if="ended" color="warning" variant="subtle" :title="t('phone.ended')"/>
     <UAlert v-else-if="camera.status.value === 'closed'" color="warning" variant="subtle" :title="t('phone.refused')"/>
+    <UAlert v-else-if="camera.status.value === 'reconnecting'" color="info" variant="subtle" :title="t('phone.reconnecting')"/>
     <UAlert v-if="camera.status.value === 'denied'" color="warning" variant="subtle" :title="t('scan.denied')"/>
     <UAlert v-if="camera.status.value === 'unavailable'" color="warning" variant="subtle" :title="t('scan.unavailable')"/>
     <UAlert v-if="error" color="error" variant="subtle" :title="error"/>

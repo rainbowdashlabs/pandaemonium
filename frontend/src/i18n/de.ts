@@ -154,6 +154,7 @@ export default {
         ended: 'Die Kopplung ist beendet. Am Rechner kann ein neuer Code erstellt werden.',
         refused: 'Verbindung getrennt. Kamera neu starten; klappt das nicht, am Rechner einen neuen Code erstellen.',
         counts: 'Gezählt: {counted} · Prüfliste: {reviewed}',
+        reconnecting: 'Verbindung zum Server unterbrochen, wird wiederhergestellt …',
         reconnectHint: 'Nach einer Unterbrechung zählen die Karten, die gerade liegen, noch einmal; am Rechner lässt sich das rückgängig machen.',
     },
     scan: {
@@ -205,6 +206,7 @@ export default {
         keepPrinting: 'Druck merken',
         foil: 'Foil',
         foilOn: 'Bucht als Foil',
+        reconnecting: 'Verbindung zum Server unterbrochen, wird wiederhergestellt …',
         markFoil: 'Diese Karte als Foil markieren',
         markPlain: 'Diese Karte nicht als Foil markieren',
         foilHint: 'An: gezählte und ausgewählte Karten werden als Foil gebucht.',
