@@ -1,6 +1,7 @@
 import json
 import uuid
 from dataclasses import dataclass, replace
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import numpy as np
@@ -8,6 +9,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import OperationalError
 
+from db.captures import ScanCapture
 from db.cards import Printing
 from db.engine import SessionFactory
 from recognition.detection import decode_image
@@ -16,6 +18,7 @@ from recognition.scan import ScanEvent, SheetScan, fingerprint
 from recognition.search import Candidate, Recognition, recognise_free, recognise_images
 from recognition.sheet import find_sheet
 from recognition.setup import assess
+from services.captures import COUNTED, OPEN, store_capture
 from services.collection import CollectionRejected, add_cards, own_location
 from services.deck_scan import scan_into_deck
 from services.decks import DeckRejected, own_deck
@@ -113,6 +116,15 @@ def query_id(value: str | None) -> int | None:
     return int(value)
 
 
+def _keep(session, user_id: int, recognition: Recognition, outcome: str, model: str, template: str | None, slot: int,
+          written: list[Path], **details) -> ScanCapture | None:
+    """Keeps the decision with its card image (see `store_capture`) while captures are switched on."""
+    if not settings.captures_enabled:
+        return None
+    return store_capture(session, settings.captures_dir, user_id, recognition, outcome, model,
+                         template=template, slot=slot if template else None, written=written, **details)
+
+
 def _book(session, user_id: int, location_id: int | None, deck_id: int | None, best: Candidate,
           printing_id: str | None, booking: Booking) -> dict:
     """Books one accepted card and returns its part of the `added` list."""
@@ -125,7 +137,7 @@ def _book(session, user_id: int, location_id: int | None, deck_id: int | None, b
         entry, source = scanned.entry, scanned.source
     printing = session.get(Printing, entry.printing_id) if entry.printing_id else None
     return {"entry_id": entry.id, "quantity": entry.quantity, "set_code": printing.set_code if printing else None,
-            "card": _candidate(best), "foil": entry.foil,
+            "printing_id": entry.printing_id, "card": _candidate(best), "foil": entry.foil,
             "source": {"location_id": source.location_id, "printing_id": source.printing_id, "foil": source.foil}
             if source else None}
 
@@ -196,19 +208,38 @@ def scan_frame(user_id: int, location_id: int | None, deck_id: int | None, data:
 
 def _scan_recognised(user_id: int, location_id: int | None, deck_id: int | None, frame, embedder,
                      scan: SheetScan, booking: Booking, names: NameCheck | None) -> dict:
-    """The body of `scan_frame` in one transaction: a rejected add rolls back every add of the frame."""
+    """
+    The body of `scan_frame` in one transaction: a rejected add rolls back every add of the frame,
+    and the capture images written for it are removed again.
+    """
+    written: list[Path] = []
+    try:
+        return _scan_in_transaction(user_id, location_id, deck_id, frame, embedder, scan, booking, names, written)
+    except BaseException:
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
+
+
+def _scan_in_transaction(user_id: int, location_id: int | None, deck_id: int | None, frame, embedder,
+                         scan: SheetScan, booking: Booking, names: NameCheck | None, written: list[Path]) -> dict:
     with SessionFactory.begin() as session:
         template, recognitions, prints, current, moving = _recognise_slots(session, embedder, frame, scan, names)
         views, decisions = scan.observe(template, recognitions, prints, current, moving)
         added, reviews = [], []
         for decision in decisions:
+            seen = views[decision.slot].recognition
             if decision.event == ScanEvent.ACCEPTED:
                 best = decision.candidates[0]
                 printing_id = best.printing_id if booking.keep_printing or best.basic_land else None
-                added.append(_book(session, user_id, location_id, deck_id, best, printing_id, booking)
-                             | {"slot": decision.slot})
+                booked = _book(session, user_id, location_id, deck_id, best, printing_id, booking) | {"slot": decision.slot}
+                _keep(session, user_id, seen, COUNTED, embedder.name, template, decision.slot, written, entry_id=booked["entry_id"],
+                      deck_id=deck_id, foil=booked["foil"], printing_id=booked["printing_id"])
+                added.append(booked)
             else:
-                reviews.append({"slot": decision.slot, "review_id": str(uuid.uuid4()),
+                capture = _keep(session, user_id, seen, OPEN, embedder.name, template, decision.slot, written, deck_id=deck_id)
+                reviews.append({"slot": decision.slot, "review_id": capture.id if capture else str(uuid.uuid4()),
+                                "capture_id": capture.id if capture else None,
                                 "candidates": [_candidate(candidate) for candidate in decision.candidates]})
         return {
             "type": "frame",

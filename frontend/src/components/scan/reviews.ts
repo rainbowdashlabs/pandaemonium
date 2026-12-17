@@ -6,6 +6,7 @@ export type Place = 'free' | 'sheet' | number
 /** A card the scan could not decide, waiting for a pick. */
 export interface Review {
     id: string
+    captureId: string | null
     candidates: ScanCard[]
     locationId: number | null
     deckId: number | null
@@ -31,11 +32,14 @@ export class ReviewBoard {
         for (const {place, status} of places) if (status === 'empty' || status === 'moving') this.current.delete(place)
     }
 
-    /** The open reviews with the new one: in place of the open review of its place if that card still lies there, else first. */
-    add(open: Review[], review: Review): Review[] {
+    /**
+     * The open reviews with the new one: in place of the open review of its place if that card
+     * still lies there (that review is returned as `replaced`), else first.
+     */
+    add(open: Review[], review: Review): { reviews: Review[], replaced: Review | null } {
         const index = this.current.has(review.place) ? open.findIndex(other => other.place === review.place) : -1
         this.current.add(review.place)
-        if (index < 0) return [review, ...open]
-        return open.map((other, position) => position === index ? review : other)
+        if (index < 0) return {reviews: [review, ...open], replaced: null}
+        return {reviews: open.map((other, position) => position === index ? review : other), replaced: open[index]}
     }
 }

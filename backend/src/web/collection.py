@@ -7,9 +7,11 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 
+from db.captures import ScanCapture
 from db.cards import Card, Printing
 from db.collection import CollectionEntry, Location
 from services.card_list import CardMatcher, parse_list
+from services.captures import CaptureRejected, label_capture, open_capture
 from services.collection import MAX_QUANTITY, CollectionRejected, add_cards, add_many, change_entry, merge_printings, own_entry, own_location
 from services.deck_rules import is_basic_land
 from services.ids import as_uuid
@@ -45,6 +47,7 @@ class EntryView(BaseModel):
     lang: str | None = None
     printed_name: str | None = None
     price_eur: float | None = None
+    capture_id: str | None = None
     updated_at: datetime
 
 
@@ -61,6 +64,7 @@ class NewEntry(BaseModel):
     location_id: int | None = None
     printing_id: str | None = None
     foil: bool = False
+    capture_id: str | None = None
 
 
 class PrintingMerge(BaseModel):
@@ -219,13 +223,26 @@ def list_collection(
         .outerjoin(Location, Location.id == CollectionEntry.location_id)
         .outerjoin(Printing, Printing.scryfall_id == CollectionEntry.printing_id)
         .order_by(Card.name, CollectionEntry.id).limit(limit).offset(offset)).all()
+    latest = _latest_captures(session, [row[0].id for row in rows])
     return EntryPage(total_entries=totals[0], total_cards=totals[1], total_value_eur=float(totals[2]),
-                     entries=[_entry_view(*row) for row in rows])
+                     entries=[_entry_view(*row).model_copy(update={"capture_id": latest.get(row[0].id)}) for row in rows])
+
+
+def _latest_captures(session, entry_ids: list[int]) -> dict[int, str]:
+    """The newest kept scan of each of these entries, by entry."""
+    if not entry_ids:
+        return {}
+    return dict(session.execute(
+        select(ScanCapture.entry_id, ScanCapture.id).where(ScanCapture.entry_id.in_(entry_ids))
+        .distinct(ScanCapture.entry_id).order_by(ScanCapture.entry_id, ScanCapture.captured_at.desc())).all())
 
 
 @router.post("/collection", status_code=201)
 def add_to_collection(new: NewEntry, user: CurrentUser, session: DatabaseSession) -> EntryView:
-    """Adds copies of a card; the same card, location, printing and finish raise the existing quantity."""
+    """
+    Adds copies of a card; the same card, location, printing and finish raise the existing quantity.
+    With `capture_id` the card answers that open review of a scan (see `label_capture`).
+    """
     card = session.get(Card, parse_uuid(new.oracle_id))
     if card is None:
         raise HTTPException(status_code=404, detail="card.notFound")
@@ -234,10 +251,17 @@ def add_to_collection(new: NewEntry, user: CurrentUser, session: DatabaseSession
     if new.printing_id and (printing is None or printing.oracle_id != card.oracle_id):
         raise HTTPException(status_code=400, detail="collection.printing")
     try:
+        if new.capture_id:
+            open_capture(session, user.id, new.capture_id)
         entry = add_cards(session, user.id, card.oracle_id, new.quantity, new.location_id,
                           printing.scryfall_id if printing else None, new.foil)
+        if new.capture_id:
+            label_capture(session, user.id, new.capture_id, card.oracle_id, printing_id=entry.printing_id,
+                          foil=entry.foil, entry_id=entry.id)
     except CollectionRejected as rejected:
         raise _rejected(rejected)
+    except CaptureRejected as rejected:
+        raise HTTPException(status_code=404 if str(rejected).endswith("notFound") else 409, detail=str(rejected))
     location = session.get(Location, entry.location_id) if entry.location_id else None
     return _entry_view(entry, card, location, printing)
 

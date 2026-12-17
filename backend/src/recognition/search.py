@@ -80,7 +80,7 @@ def recognise_images(session: Session, embedder: Embedder,
         results = [nearest_cards(session, vector, embedder.name) for vector in vectors[2 * index:2 * index + 2]]
         turned = max(range(2), key=lambda way: results[way][0][0].similarity if results[way][0] else -1.0)
         candidates, margin = results[turned]
-        recognition = Recognition(corners=corners, candidates=candidates, margin=margin)
+        recognition = Recognition(corners=corners, candidates=candidates, margin=margin, image=images[2 * index + turned])
         if names is not None:
             recognition = names.refine(session, recognition, images[2 * index + turned])
         recognitions.append(recognition)

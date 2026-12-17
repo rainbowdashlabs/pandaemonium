@@ -1,4 +1,5 @@
 """Imports every table module, so `Base.metadata` knows all tables."""
+import db.captures
 import db.cards
 import db.collection
 import db.decks

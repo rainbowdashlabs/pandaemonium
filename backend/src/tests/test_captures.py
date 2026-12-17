@@ -1,0 +1,161 @@
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+import cv2
+from sqlalchemy import select
+
+import main
+from db.captures import ScanCapture
+from db.engine import SessionFactory
+from services.card_data import sync_cards
+from tests.auth_client import make_user, signed_in
+from tests.database import DatabaseTestCase
+from tests.recognition_fixtures import IMAGE_SEEDS, FakeEmbedder, card_image, index_fixture_printings, photographed
+from tests.scryfall_fixtures import LLANOWAR, SOL_RING, FakeScryfall
+from web.settings import settings
+
+ORIGIN = {"origin": "http://testserver"}
+
+
+class CaptureCase(DatabaseTestCase):
+    """Scans Llanowar Elves for alice and reads her captures back."""
+
+    def setUp(self):
+        super().setUp()
+        with tempfile.TemporaryDirectory() as directory:
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory))
+        main.app.state.embedder = FakeEmbedder()
+        index_fixture_printings(main.app.state.embedder)
+        make_user("alice")
+        make_user("bob")
+        self.alice = signed_in("alice")
+        self.elves = cv2.imencode(".jpg", photographed(card_image(IMAGE_SEEDS["m19"])))[1].tobytes()
+
+    def tearDown(self):
+        self.alice.close()
+        super().tearDown()
+
+    def scan(self, frames: int = 3) -> list[dict]:
+        with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
+            socket.send_text('{"printing": "keep"}')
+            messages = []
+            for _ in range(frames):
+                socket.send_bytes(self.elves)
+                messages.append(socket.receive_json())
+        return messages
+
+    def captures(self) -> list[ScanCapture]:
+        self.session.expire_all()
+        return self.session.scalars(select(ScanCapture).order_by(ScanCapture.captured_at)).all()
+
+
+class CaptureStoreTest(CaptureCase):
+    def test_a_counted_card_is_kept_with_its_image_and_confidence(self):
+        added = [card for message in self.scan() for card in message["added"]]
+        capture, = self.captures()
+        self.assertEqual(("counted", LLANOWAR, added[0]["entry_id"], "fake-model"),
+                         (capture.outcome, capture.oracle_id, capture.entry_id, capture.model))
+        self.assertEqual("66666666-6666-6666-6666-666666666666", capture.printing_id)
+        self.assertGreater(capture.similarity, 0.9)
+        self.assertIsNotNone(capture.margin)
+        self.assertEqual(LLANOWAR, capture.candidates[0]["oracle_id"])
+        image = cv2.imread(str(settings.captures_dir / capture.path))
+        self.assertEqual((680, 488), image.shape[:2])
+
+    def test_a_review_is_kept_open_and_labelled_by_the_pick_or_the_dismissal(self):
+        with mock.patch.object(settings, "recognition_min_margin", 2.0):
+            reviews = [review for message in self.scan() for review in message["reviews"]]
+        capture_id = reviews[0]["capture_id"]
+        self.assertEqual(capture_id, reviews[0]["review_id"])
+        self.assertEqual(["open"], [capture.outcome for capture in self.captures()])
+        picked = self.alice.post("/api/collection", json={"oracle_id": SOL_RING, "capture_id": capture_id})
+        self.assertEqual(201, picked.status_code, picked.text)
+        capture, = self.captures()
+        self.assertEqual(("picked", SOL_RING, picked.json()["id"]), (capture.outcome, capture.oracle_id, capture.entry_id))
+        again = self.alice.post(f"/api/captures/{capture_id}/dismiss")
+        self.assertEqual((409, "capture.answered"), (again.status_code, again.json()["detail"]))
+
+    def test_dismissing_labels_and_foreign_captures_are_missing(self):
+        with mock.patch.object(settings, "recognition_min_margin", 2.0):
+            capture_id = [review for message in self.scan() for review in message["reviews"]][0]["capture_id"]
+        bob = signed_in("bob")
+        self.assertEqual(404, bob.post(f"/api/captures/{capture_id}/dismiss").status_code)
+        self.assertEqual(404, bob.post("/api/collection", json={"oracle_id": SOL_RING, "capture_id": capture_id}).status_code)
+        bob.close()
+        self.assertEqual(204, self.alice.post(f"/api/captures/{capture_id}/dismiss").status_code)
+        self.assertEqual([("dismissed", None)], [(capture.outcome, capture.oracle_id) for capture in self.captures()])
+        self.assertEqual(404, self.alice.post("/api/captures/not-a-uuid/dismiss").status_code)
+
+    def test_nothing_is_kept_while_captures_are_off(self):
+        with mock.patch.object(settings, "captures_enabled", False):
+            self.scan()
+        self.assertEqual([], self.captures())
+
+
+class CaptureViewTest(CaptureCase):
+    def test_the_user_sees_lists_and_deletes_only_own_captures(self):
+        self.scan()
+        page = self.alice.get("/api/captures").json()
+        self.assertEqual((1, "counted", "Llanowar Elves"), (page["total"], page["captures"][0]["outcome"],
+                                                            page["captures"][0]["card"]["name"]))
+        self.assertGreater(page["used_bytes"], 1000)
+        capture_id = page["captures"][0]["id"]
+        image = self.alice.get(f"/api/captures/{capture_id}/image")
+        self.assertEqual((200, "image/jpeg"), (image.status_code, image.headers["content-type"]))
+        entries = self.alice.get("/api/collection").json()["entries"]
+        self.assertEqual([capture_id], [entry["capture_id"] for entry in entries])
+        self.assertEqual(1, self.alice.get("/api/captures", params={"oracle_id": LLANOWAR}).json()["total"])
+        self.assertEqual(0, self.alice.get("/api/captures", params={"outcome": "open"}).json()["total"])
+        self.assertEqual(422, self.alice.get("/api/captures", params={"outcome": "weird"}).status_code)
+        bob = signed_in("bob")
+        self.assertEqual(0, bob.get("/api/captures").json()["total"])
+        self.assertEqual(404, bob.get(f"/api/captures/{capture_id}/image").status_code)
+        self.assertEqual(404, bob.delete(f"/api/captures/{capture_id}").status_code)
+        bob.close()
+        path = settings.captures_dir / self.captures()[0].path
+        self.assertEqual(204, self.alice.delete(f"/api/captures/{capture_id}").status_code)
+        self.assertFalse(path.exists())
+        self.assertEqual([None], [entry["capture_id"] for entry in self.alice.get("/api/collection").json()["entries"]])
+
+    def test_old_captures_can_be_deleted_at_once(self):
+        self.scan()
+        self.assertEqual({"deleted": 0}, self.alice.delete("/api/captures", params={"before": "2000-01-01T00:00:00Z"}).json())
+        self.assertEqual({"deleted": 1}, self.alice.delete("/api/captures", params={"before": "2999-01-01T00:00:00Z"}).json())
+        self.assertEqual([], self.captures())
+
+
+class CaptureSafetyTest(CaptureCase):
+    def test_an_unwritable_data_folder_scans_without_captures(self):
+        with mock.patch("pathlib.Path.write_bytes", side_effect=OSError("disk full")):
+            added = [card for message in self.scan() for card in message["added"]]
+        self.assertEqual(1, len(added))
+        self.assertEqual([], self.captures())
+
+    def test_a_refused_booking_leaves_no_image_behind(self):
+        box = self.alice.post("/api/locations", json={"name": "Box"}).json()["id"]
+        with self.alice.websocket_connect(f"/api/scan?location={box}", headers=ORIGIN) as socket:
+            socket.send_bytes(self.elves)
+            socket.receive_json()
+            self.alice.delete(f"/api/locations/{box}")
+            for _ in range(2):
+                socket.send_bytes(self.elves)
+                last = socket.receive_json()
+        self.assertEqual("error", last["type"])
+        self.assertEqual([], self.captures())
+        self.assertEqual([], list(settings.captures_dir.rglob("*.jpg")))
+
+    def test_a_review_answered_twice_books_once(self):
+        with mock.patch.object(settings, "recognition_min_margin", 2.0):
+            capture_id = [review for message in self.scan() for review in message["reviews"]][0]["capture_id"]
+        self.assertEqual(201, self.alice.post("/api/collection", json={"oracle_id": SOL_RING, "capture_id": capture_id}).status_code)
+        second = self.alice.post("/api/collection", json={"oracle_id": SOL_RING, "capture_id": capture_id})
+        self.assertEqual(409, second.status_code)
+        self.assertEqual([1], [entry["quantity"] for entry in self.alice.get("/api/collection").json()["entries"]])
+
+    def test_a_replaced_review_is_marked_superseded(self):
+        with mock.patch.object(settings, "recognition_min_margin", 2.0):
+            capture_id = [review for message in self.scan() for review in message["reviews"]][0]["capture_id"]
+        self.assertEqual(204, self.alice.post(f"/api/captures/{capture_id}/supersede").status_code)
+        self.assertEqual(["superseded"], [capture.outcome for capture in self.captures()])
+        self.assertEqual(409, self.alice.post(f"/api/captures/{capture_id}/supersede").status_code)

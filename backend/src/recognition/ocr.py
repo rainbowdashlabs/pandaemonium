@@ -213,7 +213,7 @@ class NameCheck:
         self._min_margin = min_margin
         self._min_similarity = min_similarity
         self._strong_similarity = strong_similarity
-        self._reads: list[tuple[str, np.ndarray, str]] = []
+        self._reads: list[tuple[str, np.ndarray, ReadName]] = []
 
     def refine(self, session: Session, recognition: Recognition, image: np.ndarray) -> Recognition:
         """The recognition, decided by the read name where that is needed and the name is clear."""
@@ -223,7 +223,9 @@ class NameCheck:
         certain = recognition.margin >= self._min_margin
         if certain and not self._has_twin(session, best):
             return recognition
-        read = self._read(image, best.oracle_id)
+        reading = self._read(image, best.oracle_id)
+        read = reading.text
+        recognition = replace(recognition, read_name=read or None, read_confidence=reading.confidence if read else None)
         match = match_name(session, read, [candidate.oracle_id for candidate in recognition.candidates])
         if match is None or match.similarity < self._min_similarity:
             return recognition
@@ -232,19 +234,21 @@ class NameCheck:
             own = _best(read, _names_of(session, [best.oracle_id]), prefer_lang=best.lang)
             if own is None or own.similarity < self._min_similarity:
                 return recognition
-            return replace(recognition, candidates=[in_language(session, best, own.lang), *recognition.candidates[1:]])
+            return replace(recognition, candidates=[in_language(session, best, own.lang), *recognition.candidates[1:]],
+                           name_similarity=own.similarity)
         known = [candidate for candidate in recognition.candidates if candidate.oracle_id == match.oracle_id]
         if known:
             first = in_language(session, known[0], match.lang)
             others = [candidate for candidate in recognition.candidates if candidate.oracle_id != match.oracle_id]
-            return replace(recognition, candidates=[first, *others], margin=max(recognition.margin, self._min_margin))
+            return replace(recognition, candidates=[first, *others], margin=max(recognition.margin, self._min_margin),
+                           name_similarity=match.similarity)
         found = candidate_of(session, match.oracle_id, match.lang)
         if found is None:
             return recognition
         return replace(recognition, candidates=[found, *recognition.candidates][:len(recognition.candidates)],
-                       margin=self._min_margin if strong else 0.0)
+                       margin=self._min_margin if strong else 0.0, name_similarity=match.similarity)
 
-    def _read(self, image: np.ndarray, seen_as: str) -> str:
+    def _read(self, image: np.ndarray, seen_as: str) -> ReadName:
         """
         The read name of the card image, taken from an earlier read of an image that looked the same
         and was seen as the same card. Empty reads are not remembered, so a card in view while the
@@ -254,8 +258,8 @@ class NameCheck:
         for card, known, read in self._reads:
             if card == seen_as and float(np.abs(known - thumbnail).mean()) < SAME_SLOT_DIFFERENCE:
                 return read
-        read = self._reader.read(image).text
-        if read:
+        read = self._reader.read(image)
+        if read.text:
             self._reads = [(seen_as, thumbnail, read), *self._reads][:CACHED_READS]
         return read
 

@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     ocr_min_similarity: float = 0.75
     ocr_strong_similarity: float = 0.9
     combos_enabled: bool = True
+    captures_enabled: bool = True
     analysis_targets: Path | None = None
 
     model_config = SettingsConfigDict(env_file=".env")
@@ -35,6 +36,10 @@ class Settings(BaseSettings):
     @property
     def card_data_dir(self) -> Path:
         return self.data_dir / "scryfall"
+
+    @property
+    def captures_dir(self) -> Path:
+        return self.data_dir / "captures"
 
     @property
     def model_dir(self) -> Path:

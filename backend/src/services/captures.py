@@ -1,0 +1,122 @@
+import logging
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+import cv2
+from sqlalchemy.orm import Session
+
+from db.captures import ScanCapture
+from recognition.results import Recognition
+
+JPEG_QUALITY = 90
+COUNTED = "counted"
+PICKED = "picked"
+DISMISSED = "dismissed"
+OPEN = "open"
+SUPERSEDED = "superseded"
+OUTCOMES = (COUNTED, PICKED, DISMISSED, OPEN, SUPERSEDED)
+
+logger = logging.getLogger(__name__)
+
+
+class CaptureRejected(ValueError):
+    """A change to a capture breaks a rule; the message is a key of the frontend's catalogue."""
+
+
+def store_capture(session: Session, root: Path, user_id: int, recognition: Recognition, outcome: str, model: str,
+                  *, entry_id: int | None = None, deck_id: int | None = None, foil: bool = False,
+                  printing_id: str | None = None, template: str | None = None, slot: int | None = None,
+                  written: list[Path] | None = None) -> ScanCapture | None:
+    """
+    Keeps a scan decision with its card image: the image as a JPEG under `root/<user>/<year-month>/`,
+    the decision and how sure the recognition was in `scan_capture`. A counted card is labelled
+    with its best candidate (and the printing booked); an open review stays unlabelled until it is
+    answered (`label_capture`). Nothing is kept for a recognition without an image, or when the
+    image cannot be written (logged): a capture never stops a scan. Each written file is added to
+    `written`, so a caller whose transaction rolls back can remove it again.
+    """
+    if recognition.image is None:
+        return None
+    now = datetime.now(UTC)
+    capture_id = str(uuid.uuid4())
+    relative = Path(str(user_id), now.strftime("%Y-%m"), f"{capture_id}.jpg")
+    target = root / relative
+    try:
+        encoded, data = cv2.imencode(".jpg", recognition.image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+        if not encoded:
+            return None
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data.tobytes())
+    except OSError:
+        logger.exception("Keeping a scan image under %s failed", root)
+        return None
+    if written is not None:
+        written.append(target)
+    best = recognition.candidates[0] if recognition.candidates else None
+    capture = ScanCapture(
+        id=capture_id, user_id=user_id, captured_at=now, path=relative.as_posix(), outcome=outcome,
+        oracle_id=best.oracle_id if best is not None and outcome == COUNTED else None,
+        printing_id=printing_id if outcome == COUNTED else None, foil=foil,
+        similarity=best.similarity if best is not None else None, margin=recognition.margin,
+        read_name=recognition.read_name, read_confidence=recognition.read_confidence,
+        name_similarity=recognition.name_similarity,
+        candidates=[{"oracle_id": candidate.oracle_id, "name": candidate.name, "printing_id": candidate.printing_id,
+                     "similarity": round(candidate.similarity, 4)} for candidate in recognition.candidates],
+        template=template, slot=slot, model=model, entry_id=entry_id, deck_id=deck_id)
+    session.add(capture)
+    session.flush()
+    return capture
+
+
+def own_capture(session: Session, user_id: int, capture_id: str) -> ScanCapture:
+    """The user's capture of this id; another user's counts as missing."""
+    try:
+        capture = session.get(ScanCapture, str(uuid.UUID(capture_id)))
+    except ValueError:
+        capture = None
+    if capture is None or capture.user_id != user_id:
+        raise CaptureRejected("capture.notFound")
+    return capture
+
+
+def open_capture(session: Session, user_id: int, capture_id: str) -> ScanCapture:
+    """The user's capture of this id while its review is still open; refused once answered."""
+    capture = own_capture(session, user_id, capture_id)
+    if capture.outcome != OPEN:
+        raise CaptureRejected("capture.answered")
+    return capture
+
+
+def supersede_capture(session: Session, user_id: int, capture_id: str) -> None:
+    """Marks an open review as replaced by a newer one of the same card, so it counts as neither answer."""
+    open_capture(session, user_id, capture_id).outcome = SUPERSEDED
+
+
+def label_capture(session: Session, user_id: int, capture_id: str, oracle_id: str | None, *,
+                  printing_id: str | None = None, foil: bool = False, entry_id: int | None = None,
+                  deck_id: int | None = None) -> ScanCapture:
+    """
+    Answers an open review: the card picked (with the printing and finish booked and where it went)
+    labels the capture as picked; no card labels it as dismissed. Only open captures can be answered.
+    """
+    capture = open_capture(session, user_id, capture_id)
+    capture.outcome = PICKED if oracle_id else DISMISSED
+    capture.oracle_id, capture.printing_id, capture.foil = oracle_id, printing_id, foil
+    capture.entry_id, capture.deck_id = entry_id, deck_id
+    return capture
+
+
+def delete_captures(session: Session, root: Path, captures: list[ScanCapture]) -> int:
+    """Deletes captures with their image files; returns how many."""
+    for capture in captures:
+        (root / capture.path).unlink(missing_ok=True)
+        session.delete(capture)
+    session.flush()
+    return len(captures)
+
+
+def used_bytes(root: Path, user_id: int) -> int:
+    """The space the user's capture images take."""
+    folder = root / str(user_id)
+    return sum(path.stat().st_size for path in folder.rglob("*.jpg")) if folder.exists() else 0

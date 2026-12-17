@@ -11,6 +11,7 @@ from db.collection import CollectionEntry
 from db.decks import Deck, DeckCard
 from services.analysis import TARGETS_FILE, Check, analyse, load_targets
 from services.card_list import CardMatcher, parse_list
+from services.captures import CaptureRejected, label_capture, open_capture
 from services.collection import MAX_QUANTITY, CollectionRejected
 from services.combos import Combo, ComboCard, ComboError, ComboFinder
 from services.deck_scan import Source, scan_into_deck, undo_deck_scan
@@ -257,6 +258,7 @@ class DeckScanPick(BaseModel):
     printing_id: str | None = None
     from_stock: bool = True
     foil: bool = False
+    capture_id: str | None = None
 
 
 class DeckScanResult(BaseModel):
@@ -280,8 +282,15 @@ def scan_into_deck_route(deck_id: int, pick: DeckScanPick, user: CurrentUser, se
     if pick.printing_id and (printing is None or printing.oracle_id != card.oracle_id):
         raise HTTPException(status_code=400, detail="collection.printing")
     try:
+        if pick.capture_id:
+            open_capture(session, user.id, pick.capture_id)
         scanned = scan_into_deck(session, user.id, deck, card.oracle_id, printing.scryfall_id if printing else None,
                                  pick.from_stock, pick.foil)
+        if pick.capture_id:
+            label_capture(session, user.id, pick.capture_id, card.oracle_id, printing_id=scanned.entry.printing_id,
+                          foil=scanned.entry.foil, entry_id=scanned.entry.id, deck_id=deck.id)
+    except CaptureRejected as rejected:
+        raise HTTPException(status_code=404 if str(rejected).endswith("notFound") else 409, detail=str(rejected))
     except DeckRejected as rejected:
         raise _rejected(rejected)
     except CollectionRejected as rejected:
