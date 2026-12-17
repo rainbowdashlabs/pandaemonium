@@ -157,6 +157,8 @@ export default {
         reconnectHint: 'Nach einer Unterbrechung zählen die Karten, die gerade liegen, noch einmal; am Rechner lässt sich das rückgängig machen.',
     },
     scan: {
+        liveConnecting: 'Live-Bild des Handys wird verbunden …',
+        liveFailed: 'Live-Bild nicht möglich (Netz). Das Scannen läuft trotzdem weiter.',
         more: 'Weitere Treffer',
         similarityHint: 'Wie ähnlich das Kartenbild dieser Karte ist',
         slotStatus: {

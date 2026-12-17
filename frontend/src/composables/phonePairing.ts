@@ -1,10 +1,12 @@
 import {onBeforeUnmount, ref} from 'vue'
 import {createPairing, endPairing, type Pairing, watchUrl} from '../api/pairing'
+import type {RtcSignal} from './livePicture'
 
 /** What the page does with its watching socket: what to send once it is open, and what to do with each message. */
 export interface PairingHandlers {
     opened: (send: (text: string) => void) => void
     answered: (message: unknown) => void
+    signalled?: (signal: RtcSignal) => void
     ended?: () => void
 }
 
@@ -35,6 +37,7 @@ export function usePhonePairing(handlers: PairingHandlers) {
             const message = JSON.parse(event.data as string) as { type: string, connected?: boolean }
             if (message.type === 'phone') phoneConnected.value = Boolean(message.connected)
             else if (message.type === 'closed') endedByItself()
+            else if (message.type === 'rtc') handlers.signalled?.(message as RtcSignal)
             else handlers.answered(message)
         }
         current.onclose = () => {

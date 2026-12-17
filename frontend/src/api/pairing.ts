@@ -4,6 +4,7 @@ import {request} from './client'
 export interface Pairing {
     token: string
     expires_at: string
+    ice_servers: RTCIceServer[]
 }
 
 export const createPairing = () => request<Pairing>('POST', '/scan/pairings')

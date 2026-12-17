@@ -4,6 +4,7 @@ import {useRoute} from 'vue-router'
 import {drawOverlay, phoneOutlines} from '../components/scan/overlay'
 import {type PhoneMessage, phoneUrl} from '../components/scan/scanSocket'
 import {useCameraScan} from '../composables/cameraScan'
+import {LiveSender} from '../composables/livePicture'
 import {t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
 import {ApiError} from '../api/client'
@@ -11,7 +12,7 @@ import {ApiError} from '../api/client'
 /**
  * The paired phone: films for the page it was paired with, without signing in. It shows the
  * camera with the slots, buzzes for each card counted (twice for one to review) and nothing of
- * the collection; the page shows the rest.
+ * the collection; the page shows the rest, with the camera live (see `LiveSender`).
  */
 const route = useRoute()
 const token = computed(() => String(route.params.token))
@@ -23,18 +24,27 @@ const counted = ref(0)
 const reviewed = ref(0)
 const error = ref('')
 
+const iceServers = ref<RTCIceServer[]>([])
 const camera = useCameraScan(video, {
     url: () => phoneUrl(window.location, token.value),
     answered: message => handle(message as PhoneMessage),
 })
+const live = new LiveSender(() => iceServers.value, () => camera.currentStream(),
+    signal => camera.send(JSON.stringify(signal)))
 
 function handle(message: PhoneMessage) {
     if (message.type === 'paired') {
         user.value = message.user
+        iceServers.value = message.ice_servers
+        return
+    }
+    if (message.type === 'rtc') {
+        void live.handle(message).catch(() => undefined)
         return
     }
     if (message.type === 'closed') {
         ended.value = true
+        live.close()
         camera.stop()
         return
     }
