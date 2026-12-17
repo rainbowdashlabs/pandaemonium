@@ -93,3 +93,18 @@ def marker_cells(marker_id: int) -> list[list[int]]:
     dictionary = cv2.aruco.getPredefinedDictionary(ARUCO_DICTIONARY)
     cells = cv2.aruco.generateImageMarker(dictionary, marker_id, MARKER_CELLS)
     return [[1 if value < 128 else 0 for value in row] for row in cells]
+
+
+def sheet_geometry(template: Template) -> dict:
+    """
+    A one-slot sheet's markers with their cells, slot and patches in millimetres, as the card
+    feeder's build script reads them from hardware/card-feeder/sheet.json.
+    """
+    def rect(part: Rect) -> dict[str, float]:
+        return {"x": part.x, "y": part.y, "width": part.width, "height": part.height}
+
+    return {"name": template.name, "width": template.width, "height": template.height,
+            "markers": [{"id": marker.id, "rect": rect(marker.rect), "cells": marker_cells(marker.id)}
+                        for marker in template.markers],
+            "slot": rect(template.slots[0]), "white": rect(template.white), "grey": rect(template.grey),
+            "black": rect(template.black)}

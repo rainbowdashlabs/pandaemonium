@@ -1,15 +1,18 @@
+import json
 import unittest
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 from recognition.templates import (CAP_HEIGHT, GRID, HINT_OFFSET, HINT_SIZE, MARKER_CELLS, MARKER_TEMPLATES, SINGLE,
-                                   TEMPLATES, TITLE_SIZE, Rect, marker_cells)
+                                   TEMPLATES, TITLE_SIZE, Rect, marker_cells, sheet_geometry)
 from tests.auth_client import app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
 
 A4 = (210.0, 297.0)
 PRINTER_MARGIN = 5.0
+FEEDER_SHEET = Path(__file__).resolve().parents[3] / "hardware" / "card-feeder" / "sheet.json"
 
 
 def overlaps(a: Rect, b: Rect) -> bool:
@@ -96,3 +99,12 @@ class TemplateApiTest(DatabaseTestCase):
         self.assertEqual(6, len(sheets["grid"]["markers"][0]["cells"]))
         with app_client() as anonymous:
             self.assertEqual(401, anonymous.get("/api/templates").status_code)
+
+
+class FeederSheetTest(unittest.TestCase):
+    def test_the_card_feeder_carries_the_single_sheet_as_it_is(self):
+        """
+        The printed feeder's deck is built from sheet.json, so it has to match the single sheet the
+        app looks for; `python -m cli feeder-sheet` prints its content anew.
+        """
+        self.assertEqual(sheet_geometry(SINGLE), json.loads(FEEDER_SHEET.read_text()))
