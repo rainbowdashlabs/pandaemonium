@@ -102,7 +102,8 @@ def printing_entries() -> list[dict]:
          "name": "Unknown", "layout": "normal", "set": "xxx", "set_name": "X", "collector_number": "1", "lang": "en",
          "games": ["paper"]},
         {"id": "55555555-5555-5555-5555-555555555555", "oracle_id": TOKEN, "name": "Elf Warrior", "layout": "token",
-         "set": "t", "set_name": "T", "collector_number": "1", "lang": "en", "games": ["paper"]},
+         "set": "t", "set_name": "T", "collector_number": "1", "lang": "en", "games": ["paper"],
+         "image_uris": {"normal": "https://img/elf-warrior-token.jpg"}},
     ]
 
 

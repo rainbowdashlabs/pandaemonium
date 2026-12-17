@@ -62,15 +62,17 @@ class CardsApiTest(DatabaseTestCase):
 
     def test_identity_and_tag_filters(self):
         self.assertEqual(["Sol Ring"], self.names(identity="C"))
-        self.assertEqual(["Llanowar Elves", "Sol Ring"], self.names(identity="g"))
+        self.assertEqual(["Elf Warrior", "Llanowar Elves", "Sol Ring"], self.names(identity="g"))
         self.assertEqual(["Llanowar Elves", "Sol Ring"], self.names(tag="ramp"))
         self.assertEqual(["Llanowar Elves"], self.names(tag="ramp", identity="WUBRG", q="elv"))
         self.assertEqual(422, self.client.get("/api/cards", params={"identity": "X"}).status_code)
-        self.assertEqual(3, len(self.names(identity="")))
+        self.assertEqual(4, len(self.names(identity="")))
+        self.assertEqual(["Elf Warrior"], self.names(q="warrior"))
+        self.assertEqual([], self.names(q="warrior", playable="true"))
 
     def test_paging_reports_the_total(self):
         page = self.client.get("/api/cards", params={"limit": 1, "offset": 1}).json()
-        self.assertEqual(3, page["total"])
+        self.assertEqual(4, page["total"])
         self.assertEqual(1, len(page["cards"]))
 
     def test_detail_has_catalogue_tags_and_printings_newest_first(self):

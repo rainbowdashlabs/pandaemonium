@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from db.cards import Card, CardTextEmbedding
 from recognition.embedding import normalise
+from services.card_import import TOKEN_LAYOUTS
 
 BATCH = 256
 
@@ -61,9 +62,9 @@ def text_hash(text: str) -> str:
 
 def build_text_index(session_factory: sessionmaker[Session], embedder: TextEmbedder) -> dict[str, int]:
     """
-    Walks all cards in the order of their ids, a page at a time, and embeds those whose embedding
-    is missing or stems from another model or text, each page in its own transaction. Returns how
-    many cards were embedded.
+    Walks all cards but tokens (the builder has no use for them) in the order of their ids, a page
+    at a time, and embeds those whose embedding is missing or stems from another model or text,
+    each page in its own transaction. Returns how many cards were embedded.
     """
     embedded = 0
     after = None
@@ -72,7 +73,7 @@ def build_text_index(session_factory: sessionmaker[Session], embedder: TextEmbed
             page = session.execute(
                 select(Card, CardTextEmbedding.model, CardTextEmbedding.text_hash)
                 .outerjoin(CardTextEmbedding, CardTextEmbedding.oracle_id == Card.oracle_id)
-                .where(Card.oracle_id > after if after else True)
+                .where(Card.oracle_id > after if after else True, Card.layout.not_in(TOKEN_LAYOUTS))
                 .order_by(Card.oracle_id).limit(BATCH)).all()
         if not page:
             break

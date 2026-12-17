@@ -40,7 +40,7 @@ watch([text, board], () => {
         }
         try {
             const identity = board.value === 'commander' ? undefined : props.identity ?? undefined
-            const page = await searchCards({q: text.value, identity, limit: 8})
+            const page = await searchCards({q: text.value, identity, limit: 8, playable: true})
             if (current === generation) results.value = page.cards
         } catch (failure) {
             toast.add({title: errorMessage(failure), color: 'error'})

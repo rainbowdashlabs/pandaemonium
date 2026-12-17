@@ -58,6 +58,7 @@ export interface CardQuery {
     identity?: string
     limit?: number
     offset?: number
+    playable?: boolean
 }
 
 /** Builds the query string of a search, leaving out empty values. */

@@ -15,9 +15,8 @@ from db.cards import Card, Printing
 from db.collection import CollectionEntry
 from db.decks import DeckCard
 
-SKIPPED_LAYOUTS = frozenset({
-    "token", "double_faced_token", "emblem", "art_series", "planar", "scheme", "vanguard", "augment", "host",
-})
+SKIPPED_LAYOUTS = frozenset({"emblem", "art_series", "planar", "scheme", "vanguard", "augment", "host"})
+TOKEN_LAYOUTS = frozenset({"token", "double_faced_token"})
 BATCH = 1000
 MIN_SHARE = 0.9
 
@@ -74,12 +73,16 @@ def _is_card_object(card: dict) -> bool:
 
 def is_playable(card: dict) -> bool:
     """
-    Whether the oracle entry is a card one can put in a deck: not a token, emblem or art card, with
-    an oracle id of its own (reversible cards borrow those of their faces), and part of at least one
-    format, if only as banned. Playtest, tutorial and joke cards are in none.
+    Whether the oracle entry is a card to import: with an oracle id of its own (reversible cards
+    borrow those of their faces), not an emblem or art card, and either a token (Treasure and the
+    like, to collect and scan; no format allows them, so decks, the builder and suggestions leave
+    them out) or part of at least one format, if only as banned. Playtest, tutorial and joke cards
+    are in none.
     """
     if not _is_card_object(card) or not card.get("oracle_id"):
         return False
+    if card.get("layout") in TOKEN_LAYOUTS:
+        return True
     return any(status != "not_legal" for status in card.get("legalities", {}).values())
 
 

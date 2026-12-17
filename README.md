@@ -86,6 +86,9 @@ board and to a location of the deck's own (made on first use, named after the de
 Fundus nehmen" (on by default) a copy already in the collection, outside every deck's location, is
 moved there instead of adding a new one; undo puts it back.
 
+Tokens (Treasure, Clue and the like) are imported as well, so they can be found, scanned and kept
+in the collection; no format allows them, so decks, the builder, tags and suggestions leave them out.
+
 Prices come with the card import from Scryfall's bulk data (EUR from Cardmarket's trend, USD from
 TCGplayer, as of the last import). A card's price is its cheapest EUR printing; collection rows
 use their printing's price (foil where foil), the collection shows its total value, a deck its

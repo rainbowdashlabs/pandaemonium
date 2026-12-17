@@ -12,7 +12,7 @@ from services.collection import CollectionRejected, add_cards
 from services.deck_scan import Source, deck_location, scan_into_deck, undo_deck_scan
 from tests.auth_client import make_user, signed_in
 from tests.database import DatabaseTestCase
-from tests.scryfall_fixtures import SOL_RING, FakeScryfall
+from tests.scryfall_fixtures import SOL_RING, TOKEN, FakeScryfall
 
 C21 = "11111111-1111-1111-1111-111111111111"
 LEA = "22222222-2222-2222-2222-222222222222"
@@ -94,6 +94,13 @@ class DeckScanTest(DatabaseTestCase):
         self.session.flush()
         undo_deck_scan(self.session, self.user_id, self.deck.id, scanned.entry.id, Source(box.id, LEA, False))
         self.assertEqual({(None, LEA, False, 1)}, self.entries())
+
+    def test_a_token_lies_with_the_deck_but_stays_off_its_boards(self):
+        scanned = scan_into_deck(self.session, self.user_id, self.deck, TOKEN, None, from_stock=True)
+        self.assertEqual(0, self.main_board())
+        self.assertEqual({(self.deck.location_id, None, False, 1)}, self.entries())
+        undo_deck_scan(self.session, self.user_id, self.deck.id, scanned.entry.id, scanned.source)
+        self.assertEqual(set(), self.entries())
 
     def test_copies_in_another_deck_are_not_taken(self):
         other = Deck(user_id=self.user_id, name="Goblins", format="commander", description="", mechanics=[])

@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.types import String
 
 from db.cards import Card, CardTag, Printing
+from services.card_import import TOKEN_LAYOUTS
 from services.ids import as_uuid
 from services.tag_catalogue import BY_NAME, CATALOGUE, TagKind
 from web.auth import CurrentUser, DatabaseSession
@@ -111,14 +112,16 @@ def identity_condition(identity: str):
     return Card.color_identity.contained_by(literal(allowed, ARRAY(String(1))))
 
 
-def card_search(text: str, tag: str | None, identity: str | None) -> Select:
+def card_search(text: str, tag: str | None, identity: str | None, playable: bool = False) -> Select:
     """
     The cards whose name contains `text`, that carry `tag` and whose colour identity lies within
     `identity` (letters of WUBRG; `C` for colourless only; empty for no filter), ordered exact match first, then names
     starting with the text, then alphabetically; a printed name (a German one, say) ranks like the
-    English name.
+    English name. `playable` leaves out tokens, for searches that add cards to decks.
     """
     statement = select(Card)
+    if playable:
+        statement = statement.where(Card.layout.not_in(TOKEN_LAYOUTS))
     text = text.strip()
     if text:
         statement = statement.where(name_condition(text))
@@ -148,12 +151,13 @@ def search_cards(
         identity: Annotated[str | None, Query(max_length=5, pattern="^[WUBRGCwubrgc]*$")] = None,
         limit: Annotated[int, Query(ge=1, le=100)] = 40,
         offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+        playable: bool = False,
 ) -> CardPage:
     """
     Searches the cards by name, tag and colour identity, a page at a time. A card found by a
     printed name (a German one, say) rather than its English name carries that name in `printed_name`.
     """
-    statement = card_search(q, tag, identity)
+    statement = card_search(q, tag, identity, playable)
     total = session.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
     cards = session.scalars(statement.limit(limit).offset(offset)).all()
     printed = matched_printed_names(session, q, cards)

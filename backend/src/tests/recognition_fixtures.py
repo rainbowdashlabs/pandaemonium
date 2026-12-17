@@ -28,9 +28,9 @@ class FakeEmbedder:
         return vectors
 
 
-IMAGE_SEEDS = {"c21": 1, "lea": 2, "m19": 3, "isd": 4}
+IMAGE_SEEDS = {"c21": 1, "lea": 2, "m19": 3, "isd": 4, "t": 5}
 IMAGES = {"c21": "https://img/c21.jpg", "lea": "https://img/lea.jpg", "m19": "https://img/m19-elves.jpg",
-          "isd": "https://img/isd-delver.jpg"}
+          "isd": "https://img/isd-delver.jpg", "t": "https://img/elf-warrior-token.jpg"}
 
 
 def index_fixture_printings(embedder: "FakeEmbedder") -> None:

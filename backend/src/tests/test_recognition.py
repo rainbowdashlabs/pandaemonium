@@ -101,7 +101,7 @@ class IndexedCase(DatabaseTestCase):
 
 class IndexTest(IndexedCase):
     def test_embeds_every_printing_once_and_continues_after_failures(self):
-        self.assertEqual({"embedded": 4, "failed": 0}, self.build())
+        self.assertEqual({"embedded": 5, "failed": 0}, self.build())
         self.assertEqual({"embedded": 0, "failed": 0}, self.build())
         with SessionFactory() as session:
             self.assertEqual(0, missing_embeddings(session, "fake-model"))
@@ -121,13 +121,13 @@ class IndexTest(IndexedCase):
     def test_a_new_model_embeds_everything_again(self):
         self.build()
         self.embedder = FakeEmbedder("other-model")
-        self.assertEqual(4, self.build()["embedded"])
+        self.assertEqual(5, self.build()["embedded"])
 
     def test_images_that_fail_to_load_are_counted_and_retried(self):
         self.fetch = lambda _client, url: None
-        self.assertEqual({"embedded": 0, "failed": 4}, self.build())
+        self.assertEqual({"embedded": 0, "failed": 5}, self.build())
         with SessionFactory() as session:
-            self.assertEqual(4, missing_embeddings(session, "fake-model"))
+            self.assertEqual(5, missing_embeddings(session, "fake-model"))
 
     def test_small_image_url(self):
         self.assertEqual("https://cards.scryfall.io/small/front/a/b/x.jpg?1",
