@@ -470,7 +470,10 @@ onBeforeUnmount(() => {
                       :title="card.printed_name ? card.name : undefined" @click="choose(review, card)">
                 <img v-if="card.image_normal" :src="card.image_normal" alt="" loading="lazy" class="w-full rounded-sm"/>
                 <span class="line-clamp-2">{{ shownName(card) }}</span>
-                <span class="tabular-nums text-muted" :title="t('scan.similarityHint')">{{ percent(card.similarity) }}</span>
+                <span v-if="card.by_name" class="tabular-nums text-muted" :title="t('scan.nameSimilarityHint')">
+                  {{ t('scan.nameSimilarity', {percent: percent(card.similarity)}) }}
+                </span>
+                <span v-else class="tabular-nums text-muted" :title="t('scan.similarityHint')">{{ percent(card.similarity) }}</span>
               </button>
             </div>
             <div class="mt-2 flex flex-wrap gap-2">

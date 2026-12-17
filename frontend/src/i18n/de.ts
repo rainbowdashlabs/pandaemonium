@@ -161,6 +161,8 @@ export default {
         liveFailed: 'Live-Bild nicht möglich (Netz). Das Scannen läuft trotzdem weiter.',
         more: 'Weitere Treffer',
         similarityHint: 'Wie ähnlich das Kartenbild dieser Karte ist',
+        nameSimilarity: 'Name {percent}',
+        nameSimilarityHint: 'Wie ähnlich der Name dieser Karte dem gelesenen Namen ist',
         slotStatus: {
             empty: 'Leer',
             moving: 'In Bewegung',

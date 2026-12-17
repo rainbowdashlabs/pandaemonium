@@ -1,6 +1,6 @@
 import type {RtcSignal} from '../../composables/livePicture'
 
-/** A card as the scan reports it. */
+/** A card as the scan returns it; `by_name` marks a further candidate found by its name, whose similarity is then the name's. */
 export interface ScanCard {
     oracle_id: string
     name: string
@@ -10,6 +10,7 @@ export interface ScanCard {
     image_normal: string | null
     basic_land: boolean
     printed_name: string | null
+    by_name?: boolean
 }
 
 /** Where a copy scanned into a deck was taken from, to put it back on undo. */

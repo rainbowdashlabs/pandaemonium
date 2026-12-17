@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from db.captures import ScanCapture
 from recognition.detection import surrounding
+from recognition.ocr import cards_named_like
 from recognition.results import Candidate, Recognition
 from recognition.search import nearest_cards
 
@@ -153,16 +154,23 @@ def used_bytes(root: Path, user_id: int) -> int:
 
 
 def more_candidates(session: Session, embedder, root: Path, user_id: int, capture_id: str, exclude: list[str],
-                    limit: int) -> list[Candidate]:
+                    limit: int, min_similarity: float = 0.75) -> list[tuple[Candidate, bool]]:
     """
-    The next cards that look most like an open review's kept card image, leaving out the cards
-    already offered: the image is searched again, for `limit` cards beyond those in `exclude`. A
-    search walks a fixed number of printings, so far down the list fewer cards may come back.
+    The next cards for an open review, leaving out the cards already offered: first the cards
+    whose name is like the name read on it by at least `min_similarity` (`cards_named_like`), so a
+    card the image search misses but whose name was read in part comes up, then the cards that
+    look most like its kept image, searched again for `limit` cards beyond those in `exclude`. A
+    search walks a fixed number of printings, so far down the list fewer cards may come back. Each
+    card comes with whether it was found by its name (its similarity is then the name's).
     """
     capture = open_capture(session, user_id, capture_id)
     image = cv2.imread(str(root / capture.path)) if capture.path else None
     if image is None:
         raise CaptureRejected("capture.noImage")
+    named = [candidate for candidate in cards_named_like(session, capture.read_name or "", min_similarity)
+             if candidate.oracle_id not in exclude]
+    taken = set(exclude) | {candidate.oracle_id for candidate in named}
     vector = embedder.embed([image])[0]
-    found, _ = nearest_cards(session, vector, embedder.name, cards=len(set(exclude)) + limit)
-    return [candidate for candidate in found if candidate.oracle_id not in exclude][:limit]
+    found, _ = nearest_cards(session, vector, embedder.name, cards=len(taken) + limit)
+    pictured = [(candidate, False) for candidate in found if candidate.oracle_id not in taken]
+    return [*((candidate, True) for candidate in named), *pictured][:limit]

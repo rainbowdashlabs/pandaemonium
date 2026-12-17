@@ -439,6 +439,27 @@ def in_language(session: Session, candidate: Candidate, lang: str) -> Candidate:
     return _as_candidate(twin, session.get(Card, candidate.oracle_id), candidate.similarity)
 
 
+def cards_named_like(session: Session, read: str, min_similarity: float) -> list[Candidate]:
+    """
+    The cards whose English or printed name is like the read text by at least `min_similarity`
+    (among the closest names in the trigram index), closest first, each once, in the printing of
+    the language whose name matched; their `similarity` is that name similarity, not an image one.
+    """
+    if not _letters(read):
+        return []
+    best: dict[str, tuple[float, str]] = {}
+    for oracle_id, lang, name in _closest_names(session, read):
+        similarity = max(name_similarity(read, variant) for variant in {name, name.split(" // ")[0]})
+        if similarity >= min_similarity and similarity > best.get(oracle_id, (0.0, ""))[0]:
+            best[oracle_id] = (similarity, lang)
+    found = []
+    for oracle_id, (similarity, lang) in sorted(best.items(), key=lambda item: -item[1][0]):
+        candidate = candidate_of(session, oracle_id, lang)
+        if candidate is not None:
+            found.append(replace(candidate, similarity=similarity))
+    return found
+
+
 def candidate_of(session: Session, oracle_id: str, lang: str) -> Candidate | None:
     """A card found by name alone, in its newest printing of that language (else its newest), with no image similarity."""
     card = session.get(Card, oracle_id)

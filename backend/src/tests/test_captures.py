@@ -301,9 +301,24 @@ class MoreCandidatesTest(CaptureCase):
         self.assertTrue(found)
         self.assertNotIn(offered[0], found)
         self.assertEqual({"oracle_id", "name", "similarity", "printing_id", "set_code", "image_normal", "basic_land",
-                          "printed_name"}, set(more.json()[0]))
+                          "printed_name", "by_name"}, set(more.json()[0]))
+        self.assertFalse(more.json()[0]["by_name"])
         similarities = [card["similarity"] for card in more.json()]
         self.assertEqual(sorted(similarities, reverse=True), similarities)
+
+    def test_cards_named_like_the_read_name_come_first(self):
+        review = self.review()
+        capture = self.session.get(ScanCapture, review["capture_id"])
+        capture.read_name = "Sol Rin"
+        self.session.commit()
+        more = self.alice.post(f"/api/captures/{review['capture_id']}/candidates", json={"exclude": [], "limit": 3}).json()
+        self.assertEqual((SOL_RING, True), (more[0]["oracle_id"], more[0]["by_name"]))
+        self.assertGreater(more[0]["similarity"], 0.75)
+        self.assertFalse(more[-1]["by_name"])
+        self.assertEqual(len({card["oracle_id"] for card in more}), len(more))
+        again = self.alice.post(f"/api/captures/{review['capture_id']}/candidates",
+                                json={"exclude": [SOL_RING], "limit": 3}).json()
+        self.assertNotIn(SOL_RING, [card["oracle_id"] for card in again])
 
     def test_only_open_own_reviews(self):
         review = self.review()
