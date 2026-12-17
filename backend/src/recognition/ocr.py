@@ -94,10 +94,11 @@ class NameReader:
         """Loads the model now; returns whether the reader is ready."""
         try:
             from rapidocr import RapidOCR
-            from rapidocr.utils.typings import LangDet, LangRec, OCRVersion
+            from rapidocr.utils.typings import LangDet, LangRec, ModelType, OCRVersion
             self._model_dir.mkdir(parents=True, exist_ok=True)
             engine = RapidOCR(params={"Global.use_cls": False, "Global.model_root_dir": str(self._model_dir),
                                       "Det.lang_type": LangDet.EN, "Det.ocr_version": OCRVersion.PPOCRV4,
+                                      "Det.model_type": ModelType.MOBILE, "Rec.model_type": ModelType.MOBILE,
                                       "Det.limit_type": "min", "Det.limit_side_len": NAME_DETECT_SIDE,
                                       "Rec.lang_type": LangRec.LATIN, "Rec.ocr_version": OCRVersion.PPOCRV5})
         except Exception:
