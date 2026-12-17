@@ -4,13 +4,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import cv2
+import numpy as np
 from sqlalchemy.orm import Session
 
 from db.captures import ScanCapture
+from recognition.detection import surrounding
 from recognition.results import Candidate, Recognition
 from recognition.search import nearest_cards
 
 JPEG_QUALITY = 90
+SURROUND_SUFFIX = "-surround"
 COUNTED = "counted"
 PICKED = "picked"
 DISMISSED = "dismissed"
@@ -28,14 +31,15 @@ class CaptureRejected(ValueError):
 def store_capture(session: Session, root: Path, user_id: int, recognition: Recognition, outcome: str, model: str,
                   *, entry_id: int | None = None, deck_id: int | None = None, foil: bool = False,
                   printing_id: str | None = None, template: str | None = None, slot: int | None = None,
-                  written: list[Path] | None = None) -> ScanCapture | None:
+                  written: list[Path] | None = None, frame: np.ndarray | None = None) -> ScanCapture | None:
     """
     Keeps a scan decision with its card image: the image as a JPEG under `root/<user>/<year-month>/`,
     the decision and how sure the recognition was in `scan_capture`. A counted card is labelled
     with its best candidate (and the printing booked); an open review stays unlabelled until it is
     answered (`label_capture`). Nothing is kept for a recognition without an image, or when the
     image cannot be written (logged): a capture never stops a scan. Each written file is added to
-    `written`, so a caller whose transaction rolls back can remove it again.
+    `written`, so a caller whose transaction rolls back can remove it again. With the camera `frame`
+    and the card's corners in it, the picture around the card is kept as well (`surrounding`).
     """
     if recognition.image is None:
         return None
@@ -54,9 +58,11 @@ def store_capture(session: Session, root: Path, user_id: int, recognition: Recog
         return None
     if written is not None:
         written.append(target)
+    surround_path = _keep_surround(root, relative, frame, recognition.corners, written)
     best = recognition.candidates[0] if recognition.candidates else None
     capture = ScanCapture(
-        id=capture_id, user_id=user_id, captured_at=now, path=relative.as_posix(), outcome=outcome,
+        id=capture_id, user_id=user_id, captured_at=now, path=relative.as_posix(), surround_path=surround_path,
+        outcome=outcome,
         oracle_id=best.oracle_id if best is not None and outcome == COUNTED else None,
         printing_id=printing_id if outcome == COUNTED else None, foil=foil,
         similarity=best.similarity if best is not None else None, margin=recognition.margin,
@@ -68,6 +74,27 @@ def store_capture(session: Session, root: Path, user_id: int, recognition: Recog
     session.add(capture)
     session.flush()
     return capture
+
+
+def _keep_surround(root: Path, relative: Path, frame: np.ndarray | None, corners, written: list[Path] | None) -> str | None:
+    """Writes the picture around the card next to the card image; its relative path, or None without one or when writing fails (logged)."""
+    if frame is None or not corners:
+        return None
+    around = surrounding(frame, corners)
+    if around is None:
+        return None
+    surround = relative.with_name(f"{relative.stem}{SURROUND_SUFFIX}.jpg")
+    try:
+        encoded, data = cv2.imencode(".jpg", around, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+        if not encoded:
+            return None
+        (root / surround).write_bytes(data.tobytes())
+    except OSError:
+        logger.exception("Keeping a scan's surroundings under %s failed", root)
+        return None
+    if written is not None:
+        written.append(root / surround)
+    return surround.as_posix()
 
 
 def own_capture(session: Session, user_id: int, capture_id: str) -> ScanCapture:
@@ -112,6 +139,8 @@ def delete_captures(session: Session, root: Path, captures: list[ScanCapture]) -
     """Deletes captures with their image files; returns how many."""
     for capture in captures:
         (root / capture.path).unlink(missing_ok=True)
+        if capture.surround_path:
+            (root / capture.surround_path).unlink(missing_ok=True)
         session.delete(capture)
     session.flush()
     return len(captures)

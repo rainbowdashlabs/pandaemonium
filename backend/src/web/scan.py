@@ -133,12 +133,12 @@ def query_id(value: str | None) -> int | None:
 
 
 def _keep(session, user_id: int, recognition: Recognition, outcome: str, model: str, template: str | None, slot: int,
-          written: list[Path], **details) -> ScanCapture | None:
-    """Keeps the decision with its card image (see `store_capture`) while captures are switched on."""
+          written: list[Path], frame, **details) -> ScanCapture | None:
+    """Keeps the decision with its card image and the frame around it (see `store_capture`) while captures are switched on."""
     if not settings.captures_enabled:
         return None
     return store_capture(session, settings.captures_dir, user_id, recognition, outcome, model,
-                         template=template, slot=slot if template else None, written=written, **details)
+                         template=template, slot=slot if template else None, written=written, frame=frame, **details)
 
 
 def _book(session, user_id: int, location_id: int | None, deck_id: int | None, best: Candidate,
@@ -249,11 +249,13 @@ def _scan_in_transaction(user_id: int, location_id: int | None, deck_id: int | N
                 best = decision.candidates[0]
                 printing_id = best.printing_id if booking.keep_printing or best.basic_land else None
                 booked = _book(session, user_id, location_id, deck_id, best, printing_id, booking) | {"slot": decision.slot}
-                _keep(session, user_id, seen, COUNTED, embedder.name, template, decision.slot, written, entry_id=booked["entry_id"],
+                _keep(session, user_id, seen, COUNTED, embedder.name, template, decision.slot, written, frame,
+                      entry_id=booked["entry_id"],
                       deck_id=deck_id, foil=booked["foil"], printing_id=booked["printing_id"])
                 added.append(booked)
             else:
-                capture = _keep(session, user_id, seen, OPEN, embedder.name, template, decision.slot, written, deck_id=deck_id)
+                capture = _keep(session, user_id, seen, OPEN, embedder.name, template, decision.slot, written, frame,
+                                deck_id=deck_id)
                 reviews.append({"slot": decision.slot, "review_id": capture.id if capture else str(uuid.uuid4()),
                                 "capture_id": capture.id if capture else None,
                                 "candidates": [candidate_view(candidate) for candidate in decision.candidates]})

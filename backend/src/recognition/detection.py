@@ -10,6 +10,7 @@ CARD_HEIGHT = 680
 MIN_AREA_SHARE = 0.05
 RATIO_RANGE = (0.6, 0.85)
 MAX_SIDE = 4096
+SURROUND = 0.2
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,23 @@ def find_card(frame: np.ndarray) -> DetectedCard | None:
         image = cv2.warpPerspective(frame, cv2.getPerspectiveTransform(corners, target), (CARD_WIDTH, CARD_HEIGHT))
         return DetectedCard(image=image, corners=[(float(x), float(y)) for x, y in corners])
     return None
+
+
+def surrounding(frame: np.ndarray, corners: list[tuple[float, float]], share: float = SURROUND) -> np.ndarray | None:
+    """
+    The part of the frame around a card: the box of its corners widened by `share` of its size on
+    every side, within the frame, so sleeve, table and edges stay in view. None for an empty box.
+    """
+    points = np.float32(corners)
+    left, top = points.min(axis=0)
+    right, bottom = points.max(axis=0)
+    pad_x, pad_y = (right - left) * share, (bottom - top) * share
+    height, width = frame.shape[:2]
+    x0, y0 = max(0, int(left - pad_x)), max(0, int(top - pad_y))
+    x1, y1 = min(width, int(right + pad_x) + 1), min(height, int(bottom + pad_y) + 1)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    return frame[y0:y1, x0:x1]
 
 
 def guide_crop(frame: np.ndarray) -> np.ndarray:

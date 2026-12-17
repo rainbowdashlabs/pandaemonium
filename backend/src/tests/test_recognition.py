@@ -1,6 +1,8 @@
 import io
 import tempfile
 import unittest
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 import cv2
@@ -9,9 +11,11 @@ from PIL import Image
 from sqlalchemy import select, update
 
 import main
+from db.captures import ScanCapture
 from db.cards import Printing
 from db.engine import SessionFactory
 from recognition.detection import CARD_HEIGHT, CARD_WIDTH, decode_image, find_card, guide_crop
+from recognition.capture_evaluation import evaluate_captures, report_captures
 from recognition.evaluation import evaluate, report
 from recognition.index import build_index, missing_embeddings, small_image_url
 from recognition.ocr import NameCheck
@@ -203,6 +207,61 @@ class EvaluationTest(IndexedCase):
                 evaluation = evaluate(session, self.embedder, folder, NameCheck(FakeReader("Sol Ring"), 2.0, 0.75))
         self.assertEqual(1, evaluation.top1)
         self.assertIn("name line read: yes", report(evaluation))
+
+
+class CaptureEvaluationTest(IndexedCase):
+    def keep(self, root: Path, user_id: int, outcome: str, oracle_id: str, image, around=None) -> None:
+        capture_id = str(uuid.uuid4())
+        if image is not None:
+            cv2.imwrite(str(root / f"{capture_id}.jpg"), image)
+        if around is not None:
+            cv2.imwrite(str(root / f"{capture_id}-surround.jpg"), around)
+        with SessionFactory.begin() as session:
+            session.add(ScanCapture(id=capture_id, user_id=user_id, captured_at=datetime.now(UTC), path=f"{capture_id}.jpg",
+                                    surround_path=f"{capture_id}-surround.jpg" if around is not None else None,
+                                    outcome=outcome, oracle_id=oracle_id, candidates=[], model="fake-model"))
+
+    def test_cutting_out_is_measured_again_on_the_kept_surroundings(self):
+        self.build()
+        alice = make_user("alice")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.keep(root, alice, "counted", LLANOWAR, card_image(IMAGE_SEEDS["m19"]),
+                      photographed(card_image(IMAGE_SEEDS["m19"])))
+            self.keep(root, alice, "picked", DELVER, card_image(IMAGE_SEEDS["isd"]))
+            with SessionFactory() as session:
+                evaluation = evaluate_captures(session, root, self.embedder, None, 0.05, 0.75, 0.9, surround=True)
+        self.assertEqual(1, evaluation.captures)
+        self.assertEqual((1, 1), (evaluation.groups["all"].image.tried, evaluation.groups["all"].image.hits))
+        self.assertIn("cut out again from the surroundings: yes", report_captures(evaluation))
+
+    def test_scores_image_and_name_per_outcome_on_kept_images(self):
+        self.build()
+        alice = make_user("alice")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.keep(root, alice, "counted", LLANOWAR, card_image(IMAGE_SEEDS["m19"]))
+            self.keep(root, alice, "picked", DELVER, card_image(IMAGE_SEEDS["isd"]))
+            self.keep(root, alice, "picked", LLANOWAR, card_image(IMAGE_SEEDS["isd"]))
+            self.keep(root, alice, "picked", DELVER, None)
+            self.keep(root, alice, "dismissed", LLANOWAR, card_image(IMAGE_SEEDS["m19"]))
+            with SessionFactory() as session:
+                plain = evaluate_captures(session, root, self.embedder, None, 0.05, 0.75, 0.9)
+                read = evaluate_captures(session, root, self.embedder, FakeReader("Llanowar Elves"), 0.05, 0.75, 0.9)
+                other = evaluate_captures(session, root, self.embedder, None, 0.05, 0.75, 0.9, user_id=alice + 1)
+        self.assertEqual((4, 1), (plain.captures, plain.unreadable))
+        everything, picked = plain.groups["all"], plain.groups["picked"]
+        self.assertEqual((3, 2), (everything.image.tried, everything.image.hits))
+        self.assertEqual((2, 1), (picked.image.tried, picked.image.hits))
+        self.assertEqual(0, everything.name_read.tried)
+        self.assertNotIn("name read", report_captures(plain))
+        self.assertEqual((3, 2), (read.groups["all"].name_read.tried, read.groups["all"].name_read.hits))
+        self.assertEqual(2, read.groups["all"].name_found.hits)
+        self.assertEqual([("picked", "Llanowar Elves", "Delver of Secrets // Insectile Aberration")], read.misreads)
+        self.assertEqual(1, read.groups["picked"].combined.hits)
+        self.assertIn("name alone finds the card", report_captures(read))
+        self.assertIn("Misread names (1", report_captures(read))
+        self.assertEqual(0, other.captures)
 
 
 class RecognitionApiTest(DatabaseTestCase):

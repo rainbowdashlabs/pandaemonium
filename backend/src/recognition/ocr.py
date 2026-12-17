@@ -135,7 +135,7 @@ def name_similarity(read: str, name: str) -> float:
     return SequenceMatcher(None, first, second).ratio()
 
 
-def _names_of(session: Session, oracle_ids: list[str]) -> list[tuple[str, str, str]]:
+def names_of(session: Session, oracle_ids: list[str]) -> list[tuple[str, str, str]]:
     """Every English and printed name of the given cards, as (card, language, name)."""
     if not oracle_ids:
         return []
@@ -161,7 +161,7 @@ def _closest_names(session: Session, read: str) -> list[tuple[str, str, str]]:
     return [*english, *printed]
 
 
-def _best(read: str, names: list[tuple[str, str, str]], prefer_lang: str | None = None) -> NameMatch | None:
+def best_name(read: str, names: list[tuple[str, str, str]], prefer_lang: str | None = None) -> NameMatch | None:
     """The name most like the read text; on a tie the language `prefer_lang`, else the first listed."""
     best: NameMatch | None = None
     for oracle_id, lang, name in names:
@@ -183,7 +183,7 @@ def match_name(session: Session, read: str, oracle_ids: Iterable[str]) -> NameMa
     """
     if not _letters(read):
         return None
-    return _best(read, [*_names_of(session, list(oracle_ids)), *_closest_names(session, read)])
+    return best_name(read, [*names_of(session, list(oracle_ids)), *_closest_names(session, read)])
 
 
 class NameCheck:
@@ -231,7 +231,7 @@ class NameCheck:
             return recognition
         strong = match.similarity >= self._strong_similarity
         if certain and not strong:
-            own = _best(read, _names_of(session, [best.oracle_id]), prefer_lang=best.lang)
+            own = best_name(read, names_of(session, [best.oracle_id]), prefer_lang=best.lang)
             if own is None or own.similarity < self._min_similarity:
                 return recognition
             return replace(recognition, candidates=[in_language(session, best, own.lang), *recognition.candidates[1:]],

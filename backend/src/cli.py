@@ -9,6 +9,7 @@ from db.migrate import upgrade
 from db.users import Role
 from recognition.embedding import FastEmbedder
 from recognition.ocr import NameCheck, NameReader
+from recognition.capture_evaluation import evaluate_captures, report_captures
 from recognition.evaluation import evaluate, report
 from services.passwords import PasswordRejected
 from services.users import UserRejected, create_user
@@ -57,6 +58,26 @@ def evaluate_recognition(folder: str, ocr: bool) -> int:
     return 0
 
 
+def evaluate_kept_captures(ocr: bool, user_id: int | None, limit: int | None, surround: bool) -> int:
+    """
+    Recognises the kept images of labelled scans again and prints how often the image, the name
+    line and both together lead to the card they were labelled with.
+    """
+    upgrade(settings.database_url)
+    reader = None
+    if ocr:
+        reader = NameReader(settings.model_dir / "rapidocr")
+        if not reader.load():
+            print("The OCR model could not be loaded.", file=sys.stderr)
+            return 1
+    with SessionFactory() as session:
+        embedder = FastEmbedder(settings.embedding_model, settings.model_dir, EMBEDDING_DIMENSIONS)
+        print(report_captures(evaluate_captures(
+            session, settings.captures_dir, embedder, reader, settings.recognition_min_margin,
+            settings.ocr_min_similarity, settings.ocr_strong_similarity, user_id, limit, surround)))
+    return 0
+
+
 def main() -> int:
     """Command line entry point: `python -m cli <command>`."""
     parser = argparse.ArgumentParser(prog="python -m cli")
@@ -67,11 +88,20 @@ def main() -> int:
         "evaluate-recognition", help="Measure card recognition on photos named after the cards they show")
     evaluation.add_argument("folder")
     evaluation.add_argument("--ocr", action="store_true", help="Read the name line where the image is not enough")
+    kept = commands.add_parser(
+        "evaluate-captures", help="Measure card recognition on the kept images of labelled scans")
+    kept.add_argument("--ocr", action="store_true", help="Also read the name line and measure it")
+    kept.add_argument("--user", type=int, help="Only this user's scans")
+    kept.add_argument("--limit", type=int, help="At most this many scans, oldest first")
+    kept.add_argument("--surround", action="store_true",
+                      help="Cut the card out again from the camera picture kept around it (newer scans only)")
     arguments = parser.parse_args()
     if arguments.command == "create-admin":
         return create_admin(arguments.username)
     if arguments.command == "evaluate-recognition":
         return evaluate_recognition(arguments.folder, arguments.ocr)
+    if arguments.command == "evaluate-captures":
+        return evaluate_kept_captures(arguments.ocr, arguments.user, arguments.limit, arguments.surround)
     return 2
 
 
