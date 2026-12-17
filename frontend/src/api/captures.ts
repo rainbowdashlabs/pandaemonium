@@ -21,6 +21,24 @@ export interface Capture {
     candidates: { oracle_id: string, name: string, printing_id: string, similarity: number }[]
     entry_id: number | null
     deck_id: number | null
+    rescan_card: CardSummary | null
+    rescan_margin: number | null
+    rescan_state: RescanState | null
+}
+
+/** What a rescan saw: the same as booked, something else, and whether that was applied or ignored. */
+export type RescanState = 'same' | 'differs' | 'applied' | 'ignored'
+
+/** How a rescan stands, and how often the current recognition picks what a person chose. */
+export interface RescanStatus {
+    running: boolean
+    done: number
+    total: number
+    finished_at: string | null
+    error: string | null
+    differs: number
+    hits: number
+    picks: number
 }
 
 export interface CapturePage {
@@ -32,6 +50,7 @@ export interface CapturePage {
 export interface CaptureQuery {
     oracle_id?: string
     outcome?: CaptureOutcome
+    rescan?: RescanState
     limit?: number
     offset?: number
 }
@@ -66,3 +85,9 @@ export function formatBytes(bytes: number): string {
 export function formatShare(value: number | null): string {
     return value === null ? '–' : `${Math.round(value * 100)} %`
 }
+
+export const fetchRescanStatus = () => request<RescanStatus>('GET', '/captures/rescan')
+export const startRescan = () => request<void>('POST', '/captures/rescan')
+export const applyRescan = (id: string) => request<Capture>('POST', `/captures/${encodeURIComponent(id)}/apply`)
+export const ignoreRescan = (id: string) => request<void>('POST', `/captures/${encodeURIComponent(id)}/ignore`)
+export const applyCertainRescans = () => request<{ applied: number }>('POST', '/captures/apply-certain')

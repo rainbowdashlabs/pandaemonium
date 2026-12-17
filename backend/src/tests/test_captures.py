@@ -1,6 +1,7 @@
 import csv
 import io
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -10,9 +11,12 @@ from sqlalchemy import select
 
 import main
 from db.captures import ScanCapture
+from db.collection import CollectionEntry
 from db.engine import SessionFactory
+from db.users import AppUser
 from services.capture_export import cell, file_name
 from services.card_data import sync_cards
+from services.rescan import RescanProgress, rescan_user
 from tests.auth_client import make_user, signed_in
 from tests.database import DatabaseTestCase
 from tests.recognition_fixtures import IMAGE_SEEDS, FakeEmbedder, card_image, index_fixture_printings, photographed
@@ -187,3 +191,76 @@ class CaptureExportTest(CaptureCase):
         self.assertEqual("Delver of Secrets", file_name("Delver of Secrets // Insectile Aberration"))
         self.assertEqual("Who What When", file_name("Who/What/When"))
         self.assertEqual(["'=SUM(A1)", "Sol Ring", "", "'-1"], [cell(value) for value in ("=SUM(A1)", "Sol Ring", None, -1)])
+
+
+class RescanTest(CaptureCase):
+    def wrongly_booked(self) -> ScanCapture:
+        """A scanned Llanowar Elves booked as Sol Ring, as an older recognition might have done."""
+        self.scan()
+        with SessionFactory.begin() as session:
+            capture = session.scalars(select(ScanCapture)).one()
+            capture.oracle_id, capture.printing_id = SOL_RING, None
+            entry = session.get(CollectionEntry, capture.entry_id)
+            entry.oracle_id, entry.printing_id = SOL_RING, None
+            return capture.id
+
+    def rescan(self) -> None:
+        rescan_user(SessionFactory, settings.captures_dir, main.app.state.embedder, None, self.user_id(), 0.05,
+                    RescanProgress())
+
+    def user_id(self) -> int:
+        return self.session.scalar(select(AppUser.id).where(AppUser.username == "alice"))
+
+    def test_a_rescan_finds_the_wrong_booking_and_applying_rebooks_it(self):
+        capture_id = self.wrongly_booked()
+        self.rescan()
+        differing = self.alice.get("/api/captures", params={"rescan": "differs"}).json()["captures"]
+        self.assertEqual([("Sol Ring", "Llanowar Elves")], [(item["card"]["name"], item["rescan_card"]["name"]) for item in differing])
+        applied = self.alice.post(f"/api/captures/{capture_id}/apply")
+        self.assertEqual(200, applied.status_code, applied.text)
+        self.assertEqual(("applied", LLANOWAR), (applied.json()["rescan_state"], applied.json()["card"]["oracle_id"]))
+        entries = self.alice.get("/api/collection").json()["entries"]
+        self.assertEqual([(LLANOWAR, 1)], [(entry["card"]["oracle_id"], entry["quantity"]) for entry in entries])
+        self.assertEqual(409, self.alice.post(f"/api/captures/{capture_id}/apply").status_code)
+        self.rescan()
+        self.assertEqual(["applied"], [capture.rescan_state for capture in self.captures()])
+
+    def test_ignoring_and_applying_all_certain_ones(self):
+        capture_id = self.wrongly_booked()
+        self.rescan()
+        self.assertEqual(204, self.alice.post(f"/api/captures/{capture_id}/ignore").status_code)
+        self.rescan()
+        self.assertEqual(["ignored"], [capture.rescan_state for capture in self.captures()])
+        with SessionFactory.begin() as session:
+            session.get(ScanCapture, capture_id).rescan_state = "differs"
+        self.assertEqual({"applied": 1}, self.alice.post("/api/captures/apply-certain").json())
+
+    def test_the_status_counts_differences_and_hits_on_picks(self):
+        with mock.patch.object(settings, "recognition_min_margin", 2.0):
+            capture_id = [review for message in self.scan() for review in message["reviews"]][0]["capture_id"]
+        self.alice.post("/api/collection", json={"oracle_id": LLANOWAR, "capture_id": capture_id})
+        self.rescan()
+        status = self.alice.get("/api/captures/rescan").json()
+        self.assertEqual((1, 1, 0, False), (status["hits"], status["picks"], status["differs"], status["running"]))
+
+    def test_cards_picked_by_hand_are_never_rebooked_and_stay_misses(self):
+        with mock.patch.object(settings, "recognition_min_margin", 2.0):
+            capture_id = [review for message in self.scan() for review in message["reviews"]][0]["capture_id"]
+        self.alice.post("/api/collection", json={"oracle_id": SOL_RING, "capture_id": capture_id})
+        self.rescan()
+        self.assertEqual(["differs"], [capture.rescan_state for capture in self.captures()])
+        self.assertEqual({"applied": 0}, self.alice.post("/api/captures/apply-certain").json())
+        refused = self.alice.post(f"/api/captures/{capture_id}/apply")
+        self.assertEqual((409, "capture.picked"), (refused.status_code, refused.json()["detail"]))
+        status = self.alice.get("/api/captures/rescan").json()
+        self.assertEqual((0, 1), (status["hits"], status["picks"]))
+
+    def test_starting_runs_in_the_background_once(self):
+        self.scan()
+        self.assertEqual(202, self.alice.post("/api/captures/rescan").status_code)
+        for _ in range(100):
+            status = self.alice.get("/api/captures/rescan").json()
+            if not status["running"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual((1, 1, None), (status["done"], status["total"], status["error"]))
