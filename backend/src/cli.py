@@ -45,7 +45,13 @@ def evaluate_recognition(folder: str, ocr: bool) -> int:
     upgrade(settings.database_url)
     with SessionFactory() as session:
         embedder = FastEmbedder(settings.embedding_model, settings.model_dir, EMBEDDING_DIMENSIONS)
-        names = NameCheck(NameReader(settings.model_dir / "rapidocr"), settings.recognition_min_margin, settings.ocr_min_similarity) if ocr else None
+        names = None
+        if ocr:
+            reader = NameReader(settings.model_dir / "rapidocr")
+            if not reader.load():
+                print("The OCR model could not be loaded.", file=sys.stderr)
+                return 1
+            names = NameCheck(reader, settings.recognition_min_margin, settings.ocr_min_similarity)
         print(report(evaluate(session, embedder, path, names)))
     return 0
 

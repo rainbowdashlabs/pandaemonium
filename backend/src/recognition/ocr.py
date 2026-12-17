@@ -1,8 +1,10 @@
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 
 import cv2
 import numpy as np
@@ -18,9 +20,12 @@ NAME_BOTTOM = 0.11
 NAME_LEFT = 0.05
 NAME_RIGHT = 0.78
 LINE_HEIGHT = 48
+RETRY_MINUTES = 10
 TRIGRAM_THRESHOLD = 0.3
 NAME_POOL = 50
 CACHED_READS = 32
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -49,31 +54,56 @@ def name_line(card: np.ndarray) -> np.ndarray:
 
 class NameReader:
     """
-    Reads the name line of a card with the text recogniser of RapidOCR 3 alone (no text detection,
-    the line is cut out already), on the CPU through onnxruntime. The recognition model is loaded
-    into `model_dir` on first use, like the embedding models; the reader reads one line at a time,
-    so it is safe to share between threads.
+    Reads the name line of a card with the English text recogniser of RapidOCR 3 alone (no text
+    detection, the line is cut out already), on the CPU through onnxruntime. The model is
+    downloaded into `model_dir` once (this needs network) and loaded in the background: `start`
+    begins that, and until the model is ready, or when loading failed, `read` reads nothing, so a
+    scan goes on without OCR instead of waiting or failing. A failed load is logged and tried again
+    after RETRY_MINUTES on the next read. One line is read at a time, so the reader is safe to share
+    between threads. The English model failed least on photographed name lines, German ones
+    included; it reads umlauts as plain letters, which the fuzzy name match absorbs.
     """
 
     def __init__(self, model_dir: Path):
         self._model_dir = model_dir
         self._engine = None
+        self._loading = False
+        self._failed_at: datetime | None = None
         self._lock = Lock()
 
-    def _loaded(self):
+    def start(self) -> None:
+        """Loads the model in a background thread unless it is loaded, loading, or failed less than RETRY_MINUTES ago."""
         with self._lock:
-            if self._engine is None:
-                from rapidocr import RapidOCR
-                self._model_dir.mkdir(parents=True, exist_ok=True)
-                self._engine = RapidOCR(params={"Global.use_det": False, "Global.use_cls": False,
-                                                "Global.model_root_dir": str(self._model_dir)})
-            return self._engine
+            recently_failed = self._failed_at is not None and datetime.now(UTC) - self._failed_at < timedelta(minutes=RETRY_MINUTES)
+            if self._engine is not None or self._loading or recently_failed:
+                return
+            self._loading = True
+        Thread(target=self.load, name="ocr-load", daemon=True).start()
+
+    def load(self) -> bool:
+        """Loads the model now; returns whether the reader is ready."""
+        try:
+            from rapidocr import RapidOCR
+            from rapidocr.utils.typings import LangRec
+            self._model_dir.mkdir(parents=True, exist_ok=True)
+            engine = RapidOCR(params={"Global.use_det": False, "Global.use_cls": False,
+                                      "Global.model_root_dir": str(self._model_dir), "Rec.lang_type": LangRec.EN})
+        except Exception:
+            logger.exception("Loading the OCR model into %s failed", self._model_dir)
+            with self._lock:
+                self._loading, self._failed_at = False, datetime.now(UTC)
+            return False
+        with self._lock:
+            self._engine, self._loading, self._failed_at = engine, False, None
+        return True
 
     def read(self, card: np.ndarray) -> ReadName:
-        """The name on a straightened card image; empty text with confidence 0 when nothing could be read."""
-        engine = self._loaded()
+        """The name on a straightened card image; empty text with confidence 0 when nothing could be read or the model is not ready."""
+        if self._engine is None:
+            self.start()
+            return ReadName("", 0.0)
         with self._lock:
-            output = engine(name_line(card), use_det=False, use_cls=False, use_rec=True)
+            output = self._engine(name_line(card), use_det=False, use_cls=False, use_rec=True)
         texts, scores = getattr(output, "txts", None), getattr(output, "scores", None)
         if not texts:
             return ReadName("", 0.0)

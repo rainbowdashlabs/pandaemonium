@@ -1,18 +1,24 @@
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
-from difflib import SequenceMatcher
 
 import cv2
 import numpy as np
 
-from recognition.ocr import LINE_HEIGHT, NameReader, name_line
+from recognition.ocr import LINE_HEIGHT, NameReader, ReadName, name_line, name_similarity
 from recognition.sheet import find_sheet
 from recognition.templates import GRID, SINGLE
 from tests.recognition_fixtures import named_card
 from tests.sheet_fixtures import photograph, render_sheet
+from web.settings import settings
 
 READER = NameReader(Path(tempfile.gettempdir()) / "pandaemonium-test-models" / "rapidocr")
+
+
+def setUpModule():
+    if not READER.load():
+        raise RuntimeError("the OCR model could not be loaded")
 
 
 def read_through_camera(name: str, template, size: tuple[int, int], blur: int = 0) -> str:
@@ -37,8 +43,22 @@ class NameLineTest(unittest.TestCase):
         for name, template, size in (("Elfen von Llanowar", SINGLE, (1600, 900)), ("Delver of Secrets", GRID, (1600, 900)),
                                      ("Sol Ring", SINGLE, (1280, 720))):
             read = read_through_camera(name, template, size)
-            self.assertGreater(SequenceMatcher(None, name.lower(), read.lower()).ratio(), 0.85, (template.name, size, read))
+            self.assertGreaterEqual(name_similarity(read, name), settings.ocr_min_similarity, (template.name, size, read))
 
     def test_a_blurred_far_away_name_is_read_at_least_in_part(self):
         text = read_through_camera("Llanowar Elves", GRID, (1280, 720), blur=3)
         self.assertTrue(text, "nothing read")
+
+
+class FailingLoadTest(unittest.TestCase):
+    def test_a_reader_whose_model_cannot_load_reads_nothing(self):
+        reader = NameReader(Path(tempfile.gettempdir()) / "pandaemonium-test-models" / "unreachable")
+        with mock.patch("rapidocr.RapidOCR", side_effect=OSError("offline")):
+            self.assertFalse(reader.load())
+            self.assertEqual(ReadName("", 0.0), reader.read(named_card("Sol Ring")))
+
+    def test_a_reader_not_loaded_yet_reads_nothing_and_starts_loading(self):
+        reader = NameReader(Path(tempfile.gettempdir()) / "pandaemonium-test-models" / "later")
+        with mock.patch.object(reader, "start") as start:
+            self.assertEqual("", reader.read(named_card("Sol Ring")).text)
+        start.assert_called_once()
