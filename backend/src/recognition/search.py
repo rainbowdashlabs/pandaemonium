@@ -54,22 +54,25 @@ def nearest_cards(session: Session, vector: list[float], model: str, cards: int 
 
 
 def recognise_image(session: Session, embedder: Embedder, image: np.ndarray,
-                    corners: list[tuple[float, float]] | None, names: NameCheck | None = None) -> Recognition:
+                    corners: list[tuple[float, float]] | None, names: NameCheck | None = None,
+                    frame: np.ndarray | None = None) -> Recognition:
     """
     Looks up the most similar cards for a straightened card image and for it turned upside down,
     since a card may lie either way round; the way round whose best card is more similar wins.
     """
-    return recognise_images(session, embedder, [(image, corners)], names)[0]
+    return recognise_images(session, embedder, [(image, corners)], names, frame)[0]
 
 
 def recognise_images(session: Session, embedder: Embedder,
                      cards: list[tuple[np.ndarray, list[tuple[float, float]] | None]],
-                     names: NameCheck | None = None) -> list[Recognition]:
+                     names: NameCheck | None = None, frame: np.ndarray | None = None) -> list[Recognition]:
     """
     `recognise_image` for several straightened card images, embedded in one batch, each cut again at
     the card's own edge first where sleeve or table was cut out with it (`tighten`). With `names`,
-    each result is checked against the card's name line as read by OCR (see `NameCheck.refine`). A
-    basic land's printing is chosen by its artwork (see `land_printings`).
+    each result is checked against the card's name line as read by OCR (see `NameCheck.refine`),
+    and with the camera `frame` the cards' corners refer to, against its collector line too. A
+    basic land's printing is chosen by its artwork (see `land_printings`) unless the collector line
+    decided it.
     """
     if not cards:
         return []
@@ -84,10 +87,10 @@ def recognise_images(session: Session, embedder: Embedder,
         candidates, margin = results[turned]
         recognition = Recognition(corners=corners, candidates=candidates, margin=margin, image=images[2 * index + turned])
         if names is not None:
-            recognition = names.refine(session, recognition, images[2 * index + turned])
+            recognition = names.refine(session, recognition, images[2 * index + turned], frame, bool(turned))
         recognitions.append(recognition)
         winners.append(images[2 * index + turned])
-    found = [index for index, recognition in enumerate(recognitions) if recognition.candidates]
+    found = [index for index, recognition in enumerate(recognitions) if recognition.candidates and not recognition.printing_read]
     best = land_printings(session, embedder, [(recognitions[index].candidates[0], winners[index]) for index in found])
     for index, candidate in zip(found, best):
         recognitions[index] = replace(recognitions[index], candidates=[candidate, *recognitions[index].candidates[1:]])
@@ -106,7 +109,7 @@ def recognise_free(session: Session, embedder: Embedder, frame: np.ndarray, name
     if detected is None:
         return recognise_image(session, embedder, guide_crop(small), None, names)
     corners = [(x / scale, y / scale) for x, y in detected.corners]
-    return recognise_image(session, embedder, detected.image, corners, names)
+    return recognise_image(session, embedder, detected.image, corners, names, frame)
 
 
 def recognise(session: Session, embedder: Embedder, frame: np.ndarray, names: NameCheck | None = None) -> Recognition:
@@ -121,4 +124,4 @@ def recognise(session: Session, embedder: Embedder, frame: np.ndarray, names: Na
     occupied = [slot for slot in sheet.slots if slot.occupied]
     if not occupied:
         return Recognition(corners=sheet.slots[0].corners, candidates=[], margin=0.0)
-    return recognise_image(session, embedder, occupied[0].image, occupied[0].corners, names)
+    return recognise_image(session, embedder, occupied[0].image, occupied[0].corners, names, frame)

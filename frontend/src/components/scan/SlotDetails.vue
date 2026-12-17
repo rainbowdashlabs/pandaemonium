@@ -39,6 +39,10 @@ defineProps<{ slots: ScanSlot[], template: string | null, width: number, height:
                                       match: percent(slot.details.name_similarity)})
             : t('scan.details.notRead') }}
         </span>
+        <span v-if="slot.details.read_collector" class="text-muted">
+          {{ t(slot.details.printing_read ? 'scan.details.collectorDecided' : 'scan.details.collector',
+               {line: slot.details.read_collector}) }}
+        </span>
       </div>
     </div>
   </section>

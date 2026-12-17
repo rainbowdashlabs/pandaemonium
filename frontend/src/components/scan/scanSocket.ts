@@ -25,7 +25,8 @@ export type SlotStatus = 'empty' | 'moving' | 'seen' | 'counted' | 'review'
 /**
  * What the recognition of a slot rests on: the candidates with their similarity (0 to 1), the
  * margin between the first two, and what OCR read on the name line, how sure it was and how
- * closely that matched the card decided for (each 0 to 1, null where it read or decided nothing).
+ * closely that matched the card decided for (each 0 to 1, null where it read or decided nothing); what
+ * it read in the collector line and whether that decided the printing.
  */
 export interface SlotDetails {
     candidates: { name: string, printed_name: string | null, set_code: string, similarity: number }[]
@@ -33,6 +34,8 @@ export interface SlotDetails {
     read_name: string | null
     read_confidence: number | null
     name_similarity: number | null
+    read_collector: string | null
+    printing_read: boolean
 }
 
 /** One slot of the scan sheet in view (or the single card held up without a sheet). */

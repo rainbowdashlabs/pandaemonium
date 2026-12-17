@@ -79,7 +79,8 @@ def details(recognition: Recognition) -> dict:
     """
     What the recognition of a slot rests on, for the scan page to show: the candidates with their
     similarity, the margin between the first two, and what OCR read on the name line with how sure
-    it was and how closely that matched the card it decided for.
+    it was and how closely that matched the card it decided for, and what it read in the collector
+    line, with whether that decided the printing.
     """
     return {"candidates": [{"name": candidate.name, "printed_name": candidate.printed_name,
                             "set_code": candidate.set_code, "similarity": round(candidate.similarity, 4)}
@@ -87,7 +88,9 @@ def details(recognition: Recognition) -> dict:
             "margin": round(recognition.margin, 4),
             "read_name": recognition.read_name,
             "read_confidence": round(recognition.read_confidence, 4) if recognition.read_confidence is not None else None,
-            "name_similarity": round(recognition.name_similarity, 4) if recognition.name_similarity is not None else None}
+            "name_similarity": round(recognition.name_similarity, 4) if recognition.name_similarity is not None else None,
+            "read_collector": recognition.read_collector,
+            "printing_read": recognition.printing_read}
 
 
 @dataclass
@@ -195,7 +198,7 @@ def _recognise_slots(session, embedder, frame, scan: SheetScan, names: NameCheck
             recognitions.append(None)
             prints.append(print_)
             searched.append((index, slot))
-    found = recognise_images(session, embedder, [(slot.image, slot.corners) for _, slot in searched], names)
+    found = recognise_images(session, embedder, [(slot.image, slot.corners) for _, slot in searched], names, frame)
     for (index, _), recognition in zip(searched, found):
         recognitions[index] = recognition
     return name, recognitions, prints, current, moving

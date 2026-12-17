@@ -44,15 +44,21 @@ class NameMatchTest(DatabaseTestCase):
 
 
 class FakeReader:
-    """Reads whatever text it was given, as if OCR had read it from the name line."""
+    """Reads whatever text it was given, as if OCR had read it from the name line, and the given lines anywhere else."""
 
-    def __init__(self, text: str):
+    def __init__(self, text: str, lines: tuple[str, ...] = ()):
         self.text = text
+        self.lines = list(lines)
         self.reads = 0
+        self.line_reads = 0
 
     def read(self, card) -> ReadName:
         self.reads += 1
         return ReadName(self.text, 0.9)
+
+    def read_lines(self, image) -> list[str]:
+        self.line_reads += 1
+        return self.lines
 
 
 def candidate(oracle_id: str, name: str, printing_id: str, set_code: str, number: str, similarity: float,

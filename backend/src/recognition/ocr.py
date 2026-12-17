@@ -13,6 +13,7 @@ from sqlalchemy import exists, func, literal, select, text
 from sqlalchemy.orm import Session
 
 from db.cards import Card, Printing
+from recognition.collector import collector_area, detail_image, find_printing, parse_collector, set_codes
 from recognition.results import Candidate, Recognition
 from recognition.scan import SAME_SLOT_DIFFERENCE, fingerprint
 
@@ -126,6 +127,33 @@ class NameReader:
         if not texts:
             return ReadName("", 0.0)
         return ReadName(" ".join(str(texts[0]).split()), float(scores[0]))
+
+    def read_lines(self, image: np.ndarray) -> list[str]:
+        """
+        Every line of text the detector finds in the image, top to bottom, the boxes of a line joined
+        left to right; nothing when the model is not ready or reading fails (logged).
+        """
+        if self._engine is None:
+            self.start()
+            return []
+        try:
+            with self._lock:
+                output = self._engine(image, use_det=True, use_cls=False, use_rec=True)
+        except Exception:
+            logger.exception("Reading text lines failed")
+            return []
+        boxes, texts = getattr(output, "boxes", None), getattr(output, "txts", None)
+        if boxes is None or not texts:
+            return []
+        found = sorted(((float(box[:, 1].min()), float(box[:, 1].max()), float(box[:, 0].min()), str(text))
+                        for box, text in zip(boxes, texts) if _letters(str(text))), key=lambda box: (box[0] + box[1]) / 2)
+        lines: list[list[tuple[float, float, float, str]]] = []
+        for box in found:
+            if lines and lines[-1][0][0] <= (box[0] + box[1]) / 2 <= lines[-1][0][1]:
+                lines[-1].append(box)
+            else:
+                lines.append([box])
+        return [" ".join(" ".join(box[3] for box in sorted(line, key=lambda box: box[2])).split()) for line in lines]
 
     def _top_line(self, card: np.ndarray) -> ReadName:
         """
@@ -276,9 +304,18 @@ class NameCheck:
         self._min_similarity = min_similarity
         self._strong_similarity = strong_similarity
         self._reads: list[tuple[str, np.ndarray, ReadName]] = []
+        self._collectors: list[tuple[str, np.ndarray, list[str]]] = []
+        self._sets: set[str] | None = None
 
-    def refine(self, session: Session, recognition: Recognition, image: np.ndarray) -> Recognition:
-        """The recognition, decided by the read name where that is needed and the name is clear."""
+    def refine(self, session: Session, recognition: Recognition, image: np.ndarray, frame: np.ndarray | None = None,
+               turned: bool = False) -> Recognition:
+        """
+        The recognition, decided by the read name where that is needed and the name is clear. With
+        the camera `frame` (and the card's corners in it; `turned` when the card image was searched
+        upside down) the collector line is read too: a printing found by its set code and number
+        whose card the image search or the read name points to as well goes first, in exactly that
+        printing, and counts as certain.
+        """
         if not recognition.candidates:
             return recognition
         best = recognition.candidates[0]
@@ -289,6 +326,12 @@ class NameCheck:
         read = reading.text
         recognition = replace(recognition, read_name=read or None, read_confidence=reading.confidence if read else None)
         match = match_name(session, read, [candidate.oracle_id for candidate in recognition.candidates])
+        collector = self._collector(session, image, frame, recognition.corners, turned, best.oracle_id)
+        if collector is not None:
+            text, printing = collector
+            recognition = replace(recognition, read_collector=text)
+            if printing is not None and self._agrees(printing, recognition, match):
+                return self._by_printing(session, recognition, printing, match)
         if match is None or match.similarity < self._min_similarity:
             return recognition
         strong = match.similarity >= self._strong_similarity
@@ -329,6 +372,46 @@ class NameCheck:
         if read.text:
             self._reads = [(seen_as, thumbnail, read), *self._reads][:CACHED_READS]
         return read
+
+    def _collector(self, session: Session, image: np.ndarray, frame: np.ndarray | None, corners, turned: bool,
+                   seen_as: str) -> tuple[str, Printing | None] | None:
+        """
+        The collector line read on the card in the frame, cut out at full detail, and the printing
+        it names, if any; remembered like the name. None without a frame, without corners, or when
+        nothing is read there.
+        """
+        if frame is None or not corners:
+            return None
+        thumbnail = fingerprint(image)
+        lines = next((known_lines for card, known, known_lines in self._collectors
+                      if card == seen_as and float(np.abs(known - thumbnail).mean()) < SAME_SLOT_DIFFERENCE), None)
+        if lines is None:
+            detail = detail_image(frame, corners, turned)
+            lines = self._reader.read_lines(collector_area(detail)) if detail is not None else []
+            if lines:
+                self._collectors = [(seen_as, thumbnail, lines), *self._collectors][:CACHED_READS]
+        if not lines:
+            return None
+        if self._sets is None:
+            self._sets = set_codes(session)
+        parsed = parse_collector(lines, self._sets)
+        return " / ".join(lines), find_printing(session, parsed) if parsed else None
+
+    def _agrees(self, printing: Printing, recognition: Recognition, match: NameMatch | None) -> bool:
+        """Whether the image search's candidates or a name read by `min_similarity` point to the printing's card as well."""
+        named = match is not None and match.similarity >= self._min_similarity and match.oracle_id == printing.oracle_id
+        return named or any(candidate.oracle_id == printing.oracle_id for candidate in recognition.candidates)
+
+    def _by_printing(self, session: Session, recognition: Recognition, printing: Printing,
+                     match: NameMatch | None) -> Recognition:
+        """The recognition decided for the printing read in the collector line: first, certain, the other cards after it."""
+        similarity = next((candidate.similarity for candidate in recognition.candidates
+                           if candidate.oracle_id == printing.oracle_id), 0.0)
+        first = _as_candidate(printing, session.get(Card, printing.oracle_id), similarity)
+        others = [candidate for candidate in recognition.candidates if candidate.oracle_id != printing.oracle_id]
+        named = match.similarity if match is not None and match.oracle_id == printing.oracle_id else None
+        return replace(recognition, candidates=[first, *others][:max(1, len(recognition.candidates))],
+                       margin=max(recognition.margin, self._min_margin), name_similarity=named, printing_read=True)
 
     @staticmethod
     def _has_twin(session: Session, best: Candidate) -> bool:

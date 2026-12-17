@@ -117,7 +117,7 @@ one Uvicorn worker (the image does). The scan page also works on a phone directl
 To measure recognition on your own photos, put them into a folder, each named after the card it
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
 `docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and
-what each `RECOGNITION_MIN_MARGIN` would trade off; `--ocr` reads the name line as the app does, and photos may be named after a card's German name too.
+what each `RECOGNITION_MIN_MARGIN` would trade off; `--ocr` reads the name line and the collector line as the app does, and photos may be named after a card's German name too. `--long-side 1920` first scales full-size photos down to what the scan page's camera sends.
 
 `python -m cli evaluate-captures --ocr` measures the same on the kept scan images instead: per
 outcome (counted, picked in a review) how often the image search, the read name line, and both

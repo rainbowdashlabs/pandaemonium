@@ -34,7 +34,7 @@ def create_admin(username: str) -> int:
     return 0
 
 
-def evaluate_recognition(folder: str, ocr: bool) -> int:
+def evaluate_recognition(folder: str, ocr: bool, long_side: int | None = None) -> int:
     """
     Recognises the photos in a folder, named after the cards they show, and prints how well it
     went; with `ocr` the name line is read where the image alone is not enough, as in the app.
@@ -54,7 +54,7 @@ def evaluate_recognition(folder: str, ocr: bool) -> int:
                 return 1
             names = NameCheck(reader, settings.recognition_min_margin, settings.ocr_min_similarity,
                               settings.ocr_strong_similarity)
-        print(report(evaluate(session, embedder, path, names)))
+        print(report(evaluate(session, embedder, path, names, long_side)))
     return 0
 
 
@@ -88,6 +88,7 @@ def main() -> int:
         "evaluate-recognition", help="Measure card recognition on photos named after the cards they show")
     evaluation.add_argument("folder")
     evaluation.add_argument("--ocr", action="store_true", help="Read the name line where the image is not enough")
+    evaluation.add_argument("--long-side", type=int, help="Scale each photo down to this many pixels first, as the camera sends them (e.g. 1920)")
     kept = commands.add_parser(
         "evaluate-captures", help="Measure card recognition on the kept images of labelled scans")
     kept.add_argument("--ocr", action="store_true", help="Also read the name line and measure it")
@@ -99,7 +100,7 @@ def main() -> int:
     if arguments.command == "create-admin":
         return create_admin(arguments.username)
     if arguments.command == "evaluate-recognition":
-        return evaluate_recognition(arguments.folder, arguments.ocr)
+        return evaluate_recognition(arguments.folder, arguments.ocr, arguments.long_side)
     if arguments.command == "evaluate-captures":
         return evaluate_kept_captures(arguments.ocr, arguments.user, arguments.limit, arguments.surround)
     return 2
