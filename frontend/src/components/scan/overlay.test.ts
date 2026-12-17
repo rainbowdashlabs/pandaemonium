@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {containPlacement, phoneOutlines, slotOutlines} from './overlay'
+import {containPlacement, cropFraming, phoneOutlines, settledCrop, slotOutlines, slotsCrop, WHOLE_FRAME} from './overlay'
 import type {ScanCard, ScanSlot} from './scanSocket'
 
 const NO_DETAILS = {candidates: [], margin: 0, read_name: null, read_confidence: null, name_similarity: null}
@@ -52,5 +52,31 @@ describe('phoneOutlines', () => {
         expect(phoneOutlines(slots, true).map(outline => [outline.color, outline.label])).toEqual([['#22c55e', 'Sol Ring'],
             ['rgba(255, 255, 255, 0.6)', null]])
         expect(phoneOutlines(slots, false)[0].label).toBeNull()
+    })
+})
+
+describe('camera field crop', () => {
+    it('crops to the slots with a margin, within the frame', () => {
+        const crop = slotsCrop([[[200, 100], [600, 100], [600, 700], [200, 700]]], 1000, 1000)
+        expect(crop.x).toBeCloseTo(0.168)
+        expect(crop.y).toBeCloseTo(0.052)
+        expect(crop.width).toBeCloseTo(0.464)
+        expect(crop.height).toBeCloseTo(0.696)
+        expect(slotsCrop([[[0, 0], [1000, 0], [1000, 1000], [0, 1000]]], 1000, 1000)).toEqual(WHOLE_FRAME)
+        expect(slotsCrop([], 1000, 1000)).toBe(WHOLE_FRAME)
+    })
+
+    it('follows a new crop only once it has moved far enough', () => {
+        const shown = {x: 0.2, y: 0.1, width: 0.5, height: 0.7}
+        expect(settledCrop(shown, {...shown, x: 0.21})).toBe(shown)
+        const moved = {...shown, x: 0.3}
+        expect(settledCrop(shown, moved)).toBe(moved)
+    })
+
+    it('fills the width, or the height when that would be too tall, with the crop in view', () => {
+        const wide = cropFraming(800, 1000, 1000, 1000, {x: 0.25, y: 0.25, width: 0.5, height: 0.5})
+        expect(wide).toEqual({height: 800, frameWidth: 1600, frameHeight: 1600, left: -400, top: -400})
+        const tall = cropFraming(800, 400, 1000, 1000, {x: 0.25, y: 0.25, width: 0.5, height: 0.5})
+        expect(tall).toEqual({height: 400, frameWidth: 800, frameHeight: 800, left: 0, top: -200})
     })
 })

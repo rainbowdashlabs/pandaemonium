@@ -6,7 +6,7 @@ import LocationSelect from '../components/collection/LocationSelect.vue'
 import CheckStatus from '../components/checks/CheckStatus.vue'
 import CardFinder from '../components/scan/CardFinder.vue'
 import SlotDetails from '../components/scan/SlotDetails.vue'
-import {drawOverlay, type Outline, slotOutlines} from '../components/scan/overlay'
+import {cropFraming, drawOverlay, type Outline, settledCrop, slotOutlines, slotsCrop, WHOLE_FRAME} from '../components/scan/overlay'
 import {placeOf, type Review, ReviewBoard} from '../components/scan/reviews'
 import {
     beep, type FrameMessage, loadKeepPrinting, percent, shownName, saveKeepPrinting, type ScanCard, type ScanMessage, scanSettings,
@@ -37,6 +37,38 @@ interface Added {
 
 const video = ref<HTMLVideoElement | null>(null)
 const overlay = ref<HTMLCanvasElement | null>(null)
+const field = ref<HTMLElement | null>(null)
+const FIELD_MAX_HEIGHT_SHARE = 0.5
+const fieldWidth = ref(0)
+const windowHeight = ref(window.innerHeight)
+const frameSize = ref<{ width: number, height: number } | null>(null)
+const crop = ref(WHOLE_FRAME)
+const framing = computed(() => frameSize.value && fieldWidth.value
+    ? cropFraming(fieldWidth.value, windowHeight.value * FIELD_MAX_HEIGHT_SHARE, frameSize.value.width,
+                  frameSize.value.height, crop.value)
+    : null)
+let fieldObserver: ResizeObserver | null = null
+
+/**
+ * Shows the part of the frame a scan sheet's slots lie in, at most FIELD_MAX_HEIGHT_SHARE of the
+ * window high, so the details below stay in view; without a sheet the whole frame.
+ */
+function frame(width: number, height: number, sheetSlots: [number, number][][] | null) {
+    frameSize.value = {width, height}
+    crop.value = sheetSlots ? settledCrop(crop.value, slotsCrop(sheetSlots, width, height)) : WHOLE_FRAME
+}
+
+watch(field, element => {
+    fieldObserver?.disconnect()
+    fieldObserver = null
+    if (!element) return
+    fieldObserver = new ResizeObserver(([entry]) => { fieldWidth.value = entry.contentRect.width })
+    fieldObserver.observe(element)
+})
+
+function measureWindow() {
+    windowHeight.value = window.innerHeight
+}
 const locations = ref<Location[]>([])
 const location = ref<number | null>(null)
 const deck = ref<number | null>(null)
@@ -181,11 +213,14 @@ function handle(message: ScanMessage) {
     if (message.type === 'setup') {
         setup.value = message
         const color = message.ready ? '#22c55e' : '#f59e0b'
+        frame(message.width, message.height, message.slots)
         draw(message.slots.map(corners => ({corners, color, label: null})), message.width, message.height, false)
         return
     }
     const onSheet = message.template !== null
     lastFrame.value = message
+    frame(message.width, message.height,
+          onSheet ? message.slots.flatMap(slot => slot.corners ? [slot.corners] : []) : null)
     best.value = onSheet ? null : message.slots[0]?.best ?? null
     draw(slotOutlines(message.slots, onSheet), message.width, message.height, !onSheet)
     for (const card of message.added) {
@@ -311,6 +346,7 @@ function checkText(check: SetupMessage['checks'][number]): string {
 }
 
 onMounted(async () => {
+    window.addEventListener('resize', measureWindow)
     try {
         if (await phone.resume()) {
             await drawPairingQr()
@@ -322,6 +358,8 @@ onMounted(async () => {
     }
 })
 onBeforeUnmount(() => {
+    window.removeEventListener('resize', measureWindow)
+    fieldObserver?.disconnect()
     void audio?.close()
 })
 </script>
@@ -374,9 +412,16 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </UCard>
-      <div v-else class="relative self-start overflow-hidden rounded-md bg-black">
-        <video ref="video" class="block w-full object-contain" :class="{'aspect-video': !running && !liveShown}" muted playsinline/>
-        <canvas ref="overlay" class="pointer-events-none absolute inset-0 h-full w-full"/>
+      <div v-else ref="field" class="relative self-start overflow-hidden rounded-md bg-black"
+           :style="framing && (running || liveShown) ? {height: `${framing.height}px`} : undefined">
+        <div :class="framing && (running || liveShown) ? 'absolute transition-all duration-300' : 'relative'"
+             :style="framing && (running || liveShown) ? {left: `${framing.left}px`, top: `${framing.top}px`,
+                     width: `${framing.frameWidth}px`, height: `${framing.frameHeight}px`} : undefined">
+          <video ref="video" class="block h-full w-full object-contain"
+                 :class="{'aspect-video': !running && !liveShown, 'max-h-[50vh]': !(framing && (running || liveShown))}"
+                 muted playsinline/>
+          <canvas ref="overlay" class="pointer-events-none absolute inset-0 h-full w-full"/>
+        </div>
         <div v-if="running && best" class="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-sm text-white">
           {{ shownName(best) }}
         </div>
@@ -389,7 +434,7 @@ onBeforeUnmount(() => {
         <div v-if="phoneConnected && !liveShown" class="absolute inset-0 flex items-center justify-center p-6 text-center text-white/80">
           {{ liveFailed ? t('scan.liveFailed') : t('scan.liveConnecting') }}
         </div>
-        <div v-else-if="!running" class="absolute inset-0 flex items-center justify-center p-6 text-center text-white/80">
+        <div v-else-if="!running && !liveShown" class="absolute inset-0 flex items-center justify-center p-6 text-center text-white/80">
           {{ t('scan.idle') }}
         </div>
       </div>

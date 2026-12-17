@@ -1,5 +1,11 @@
 import {afterEach, describe, expect, it, vi} from 'vitest'
-import {LiveSender, LiveViewer, type RtcSignal} from './livePicture'
+import {LIVE_MAX_BITRATE, LiveSender, LiveViewer, type RtcSignal} from './livePicture'
+
+class FakeSender {
+    parameters: Record<string, unknown> = {encodings: []}
+    getParameters() { return this.parameters }
+    async setParameters(parameters: Record<string, unknown>) { this.parameters = parameters }
+}
 
 class FakeConnection {
     static made: FakeConnection[] = []
@@ -16,7 +22,13 @@ class FakeConnection {
     }
 
     addTransceiver() {}
-    addTrack(track: unknown) { this.tracks.push(track) }
+    senders: FakeSender[] = []
+    addTrack(track: unknown) {
+        this.tracks.push(track)
+        const sender = new FakeSender()
+        this.senders.push(sender)
+        return sender
+    }
     async createOffer() { return {type: 'offer', sdp: 'offer-sdp'} }
     async createAnswer() { return {type: 'answer', sdp: 'answer-sdp'} }
     async setLocalDescription() {}
@@ -55,11 +67,15 @@ describe('live picture', () => {
     it('answers an offer with the camera track and stops on bye', async () => {
         vi.stubGlobal('RTCPeerConnection', FakeConnection)
         const sent: RtcSignal[] = []
-        const camera = {getVideoTracks: () => ['camera-track']} as unknown as MediaStream
+        const track = {contentHint: ''}
+        const camera = {getVideoTracks: () => [track]} as unknown as MediaStream
         const sender = new LiveSender(() => [], () => camera, signal => sent.push(signal))
         await sender.handle({type: 'rtc', kind: 'offer', sdp: 'offer-sdp', peer: 'a'})
         await sender.handle({type: 'rtc', kind: 'offer', sdp: 'offer-sdp', peer: 'b'})
-        expect(FakeConnection.made[0].tracks).toEqual(['camera-track'])
+        expect(FakeConnection.made[0].tracks).toEqual([track])
+        expect(track.contentHint).toBe('detail')
+        expect(FakeConnection.made[0].senders[0].parameters).toEqual(
+            {encodings: [{maxBitrate: LIVE_MAX_BITRATE}], degradationPreference: 'maintain-resolution'})
         expect(sent).toEqual([{type: 'rtc', kind: 'answer', sdp: 'answer-sdp', peer: 'a'},
             {type: 'rtc', kind: 'answer', sdp: 'answer-sdp', peer: 'b'}])
         await sender.handle({type: 'rtc', kind: 'bye', peer: 'a'})
@@ -83,7 +99,8 @@ describe('live picture', () => {
             }
         }
         vi.stubGlobal('RTCPeerConnection', SlowConnection)
-        const camera = {getVideoTracks: () => ['camera-track']} as unknown as MediaStream
+        const track = {contentHint: ''}
+        const camera = {getVideoTracks: () => [track]} as unknown as MediaStream
         const sender = new LiveSender(() => [], () => camera, () => undefined)
         void sender.handle({type: 'rtc', kind: 'offer', sdp: 'offer-sdp', peer: 'a'})
         await sender.handle({type: 'rtc', kind: 'candidate', candidate: {candidate: 'c'}, peer: 'a'})

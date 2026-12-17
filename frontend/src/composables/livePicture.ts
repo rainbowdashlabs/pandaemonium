@@ -10,6 +10,8 @@ export type RtcSignal = (
 
 /** How long the page waits for the live picture before it shows that none comes. */
 export const LIVE_TIMEOUT_MS = 15000
+/** The highest bitrate the phone sends the live picture at, in bits per second: enough for card text at full HD. */
+export const LIVE_MAX_BITRATE = 6_000_000
 
 function candidateSignal(candidate: RTCIceCandidate): RtcSignal {
     return {type: 'rtc', kind: 'candidate', candidate: {candidate: candidate.candidate, sdpMid: candidate.sdpMid,
@@ -87,8 +89,19 @@ export class LiveViewer {
 /**
  * The phone's side of the live picture: answers each watching page's offer with its camera's
  * video track and passes candidates, one connection per page (`peer`). A new offer of a page
- * replaces its connection; `bye` ends it.
+ * replaces its connection; `bye` ends it. The track is sent for detail: up to LIVE_MAX_BITRATE,
+ * keeping the resolution and giving up frame rate when the network is short, since the page
+ * shows cards to read rather than motion.
  */
+/** Sets a sender to keep the resolution at up to LIVE_MAX_BITRATE; a browser that refuses keeps its defaults. */
+async function forDetail(sender: RTCRtpSender): Promise<void> {
+    const parameters = sender.getParameters()
+    if (!parameters.encodings?.length) parameters.encodings = [{}]
+    parameters.encodings[0].maxBitrate = LIVE_MAX_BITRATE
+    parameters.degradationPreference = 'maintain-resolution'
+    await sender.setParameters(parameters).catch(() => undefined)
+}
+
 export class LiveSender {
     private readonly connections = new Map<string, RTCPeerConnection>()
     private chain: Promise<void> = Promise.resolve()
@@ -114,13 +127,17 @@ export class LiveSender {
             this.end(peer)
             const connection = new RTCPeerConnection({iceServers: this.iceServers()})
             this.connections.set(peer, connection)
-            for (const track of camera.getVideoTracks()) connection.addTrack(track, camera)
+            const senders = camera.getVideoTracks().map(track => {
+                track.contentHint = 'detail'
+                return connection.addTrack(track, camera)
+            })
             connection.onicecandidate = event => {
                 if (event.candidate) this.send({...candidateSignal(event.candidate), peer})
             }
             await connection.setRemoteDescription({type: 'offer', sdp: signal.sdp})
             const answer = await connection.createAnswer()
             await connection.setLocalDescription(answer)
+            await Promise.all(senders.map(forDetail))
             this.send({type: 'rtc', kind: 'answer', sdp: answer.sdp ?? '', peer})
         } else if (signal.kind === 'candidate') {
             await this.connections.get(peer)?.addIceCandidate(signal.candidate)
