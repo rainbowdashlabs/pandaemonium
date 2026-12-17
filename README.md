@@ -89,6 +89,10 @@ Prices come with the card import from Scryfall's bulk data (EUR from Cardmarket'
 TCGplayer, as of the last import). A card's price is its cheapest EUR printing; collection rows
 use their printing's price (foil where foil), the collection shows its total value, a deck its
 price and the price of the copies the collection does not hold, and the builder's buy list a sum.
+
+A deck's analysis also lists its combos from Commander Spellbook (and the combos one more card
+would complete) and the cards the user's own other decks often play together with its cards; other
+users' decks are not used.
 Printings in other languages take the prices of their English twin, which Scryfall prices instead.
 After upgrading, prices appear with the next card import (start it under "Kartendaten" to have them
 at once).

@@ -14,6 +14,7 @@ from services.card_list import CardMatcher, parse_list
 from services.collection import MAX_QUANTITY, CollectionRejected
 from services.combos import Combo, ComboCard, ComboError, ComboFinder
 from services.deck_scan import Source, scan_into_deck, undo_deck_scan
+from services.together import played_together
 from services.deck_rules import check_deck, is_basic_land
 from services.decks import (DeckRejected, add_lines, change_card, check_format, deck_lines, export_text, move_card,
                             own_deck, ownership, rule_lines, set_card, touch)
@@ -442,3 +443,18 @@ def deck_combos(deck_id: int, request: Request, user: CurrentUser, session: Data
 
     return CombosView(available=True, included=[view(combo) for combo in report.included],
                       almost=[view(combo) for combo in report.almost])
+
+
+class TogetherView(BaseModel):
+    card: CardSummary
+    score: float
+    decks: int
+    owned: int
+
+
+@router.get("/decks/{deck_id}/together")
+def deck_together(deck_id: int, user: CurrentUser, session: DatabaseSession) -> list[TogetherView]:
+    """Cards the user's other decks often play together with this deck's cards, best first (see `played_together`)."""
+    deck = own_or_404(session, user.id, deck_id)
+    return [TogetherView(card=CardSummary.of(entry.card), score=entry.score, decks=entry.decks, owned=entry.owned)
+            for entry in played_together(session, deck)]

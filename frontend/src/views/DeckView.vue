@@ -12,6 +12,7 @@ import SymbolText from '../components/cards/SymbolText.vue'
 import AddToDeckModal from '../components/decks/AddToDeckModal.vue'
 import DeckAnalysis from '../components/decks/DeckAnalysis.vue'
 import DeckCombos from '../components/decks/DeckCombos.vue'
+import DeckTogether from '../components/decks/DeckTogether.vue'
 import DeckBuilder from '../components/decks/DeckBuilder.vue'
 import DeckListModals from '../components/decks/DeckListModals.vue'
 import OwnershipBadge from '../components/decks/OwnershipBadge.vue'
@@ -212,6 +213,7 @@ onMounted(async () => {
 
       <DeckAnalysis v-if="tab === 'analysis'" :deck="deck" @add="card => addCard(card, 'main')"/>
       <DeckCombos v-if="tab === 'analysis'" :deck="deck" @add="card => addComboCard(card)"/>
+      <DeckTogether v-if="tab === 'analysis'" :deck="deck" @add="card => addCard(card, 'main')"/>
       <DeckBuilder v-if="tab === 'builder'" :deck="deck" @applied="value => { deck = value; tab = 'cards' }"
                    @show="id => { selected = id }"/>
 

@@ -91,6 +91,14 @@ export default {
         details: 'Bei Commander Spellbook ansehen',
         source: 'Combos von Commander Spellbook; dafür werden die Kartennamen des Decks dorthin geschickt.',
     },
+    together: {
+        title: 'Oft zusammen gespielt',
+        none: 'Noch nichts: Dafür braucht es mindestens zwei eigene Decks, die diesem ähneln.',
+        decks: 'in {count} deiner Decks',
+        owned: '{count} in der Sammlung',
+        notOwned: 'nicht in der Sammlung',
+        hint: 'Aus deinen eigenen anderen Decks; je ähnlicher ein Deck diesem ist, desto mehr zählt es.',
+    },
     prices: {
         source: 'Preise von Scryfall (Cardmarket-Trend), Stand des letzten Kartenimports; Drucke in anderen Sprachen mit dem Preis des englischen Drucks',
         from: 'ab {price}',

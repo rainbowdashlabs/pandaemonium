@@ -178,4 +178,14 @@ export interface Combos {
 
 export const fetchCombos = (id: number) => request<Combos>('GET', `/decks/${id}/combos`)
 
+/** A card the user's other decks often play next to this deck's cards. */
+export interface Together {
+    card: CardSummary
+    score: number
+    decks: number
+    owned: number
+}
+
+export const fetchTogether = (id: number) => request<Together[]>('GET', `/decks/${id}/together`)
+
 export const fetchAnalysis = (id: number) => request<Analysis>('GET', `/decks/${id}/analysis`)
