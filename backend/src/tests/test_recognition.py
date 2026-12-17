@@ -15,12 +15,14 @@ from recognition.detection import CARD_HEIGHT, CARD_WIDTH, decode_image, find_ca
 from recognition.evaluation import evaluate, report
 from recognition.index import build_index, missing_embeddings, small_image_url
 from recognition.search import nearest_cards, recognise
+from recognition.templates import SINGLE
 from services.card_data import sync_cards
 from tests.auth_client import app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
 from tests.recognition_fixtures import (IMAGE_SEEDS, IMAGES, FakeEmbedder, card_image, index_fixture_printings,
                                         photographed)
 from tests.scryfall_fixtures import DELVER, LLANOWAR, FakeScryfall
+from tests.sheet_fixtures import photograph, render_sheet
 
 
 
@@ -154,6 +156,16 @@ class IndexTest(IndexedCase):
                                                self.embedder.name)
         self.assertEqual(3, len(candidates))
         self.assertLess(margin, 1.0)
+
+    def test_a_card_on_a_scan_sheet_is_recognised_under_a_colour_cast(self):
+        self.build()
+        sheet = render_sheet(SINGLE, {0: card_image(IMAGE_SEEDS["isd"])})
+        with SessionFactory() as session:
+            result = recognise(session, self.embedder, photograph(sheet, tint=(0.75, 0.95, 1.2), brightness=0.7))
+            empty = recognise(session, self.embedder, photograph(render_sheet(SINGLE, {})))
+        self.assertEqual(DELVER, result.candidates[0].oracle_id)
+        self.assertEqual(4, len(result.corners))
+        self.assertEqual([], empty.candidates)
 
     def test_only_embeddings_of_the_current_model_count(self):
         self.build()
