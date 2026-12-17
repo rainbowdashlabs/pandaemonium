@@ -14,7 +14,7 @@ import main
 from db.captures import ScanCapture
 from db.cards import Printing
 from db.engine import SessionFactory
-from recognition.detection import CARD_HEIGHT, CARD_WIDTH, decode_image, find_card, guide_crop
+from recognition.detection import CARD_HEIGHT, CARD_WIDTH, decode_image, find_card, guide_crop, surrounding, tighten
 from recognition.capture_evaluation import evaluate_captures, report_captures
 from recognition.evaluation import evaluate, report
 from recognition.index import build_index, missing_embeddings, small_image_url
@@ -59,6 +59,34 @@ class DetectionTest(unittest.TestCase):
         found = find_card(photographed(card_image(1), angle=45))
         self.assertIsNotNone(found)
         self.assertEqual(4, len({(round(x), round(y)) for x, y in found.corners}))
+
+    def sleeved(self, card: np.ndarray, share: float = 0.06) -> np.ndarray:
+        """The card cut out with a blue sleeve edge around it, scaled back to card size, as a loose crop looks."""
+        pad_x, pad_y = int(CARD_WIDTH * share), int(CARD_HEIGHT * share)
+        sleeve = cv2.copyMakeBorder(card, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=(200, 120, 30))
+        return cv2.resize(sleeve, (CARD_WIDTH, CARD_HEIGHT))
+
+    def test_a_card_cut_out_with_its_sleeve_is_cut_again_at_its_own_edge(self):
+        card = card_image(1)
+        loose = self.sleeved(card)
+        self.assertGreater(self.difference(loose, card), 20)
+        self.assertLess(self.difference(tighten(loose), card), 12)
+
+    def test_a_card_cut_out_right_stays_as_it_is(self):
+        card = card_image(1)
+        self.assertIs(card, tighten(card))
+        plain = np.full((CARD_HEIGHT, CARD_WIDTH, 3), 128, np.uint8)
+        self.assertIs(plain, tighten(plain))
+        white_bordered = np.full((CARD_HEIGHT, CARD_WIDTH, 3), 235, np.uint8)
+        white_bordered[30:-30, 25:-25] = card_image(2)[30:-30, 25:-25]
+        cv2.rectangle(white_bordered, (25, 30), (CARD_WIDTH - 26, CARD_HEIGHT - 31), (20, 20, 20), 3)
+        self.assertIs(white_bordered, tighten(white_bordered))
+
+    def test_the_surroundings_widen_the_corners_box_within_the_frame(self):
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        self.assertEqual((561, 281), surrounding(frame, [(100, 100), (300, 100), (300, 500), (100, 500)]).shape[:2])
+        self.assertEqual((601, 301), surrounding(frame, [(0, 0), (250, 0), (250, 500), (0, 500)]).shape[:2])
+        self.assertIsNone(surrounding(frame, [(5, 5), (5, 5), (5, 5), (5, 5)]))
 
     def test_guide_crop_fits_landscape_and_portrait_frames(self):
         for shape in ((720, 1280, 3), (1280, 720, 3)):

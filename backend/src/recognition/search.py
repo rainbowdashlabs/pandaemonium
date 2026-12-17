@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from db.cards import Card, Printing, PrintingEmbedding
 from recognition.art import land_printings
-from recognition.detection import find_card, guide_crop
+from recognition.detection import find_card, guide_crop, tighten
 from recognition.embedding import Embedder
 from recognition.ocr import NameCheck
 from recognition.results import Candidate, Recognition
@@ -66,13 +66,15 @@ def recognise_images(session: Session, embedder: Embedder,
                      cards: list[tuple[np.ndarray, list[tuple[float, float]] | None]],
                      names: NameCheck | None = None) -> list[Recognition]:
     """
-    `recognise_image` for several straightened card images, embedded in one batch. With `names`,
+    `recognise_image` for several straightened card images, embedded in one batch, each cut again at
+    the card's own edge first where sleeve or table was cut out with it (`tighten`). With `names`,
     each result is checked against the card's name line as read by OCR (see `NameCheck.refine`). A
     basic land's printing is chosen by its artwork (see `land_printings`).
     """
     if not cards:
         return []
-    images = [turned for image, _ in cards for turned in (image, cv2.rotate(image, cv2.ROTATE_180))]
+    tightened = [tighten(image) for image, _ in cards]
+    images = [turned for image in tightened for turned in (image, cv2.rotate(image, cv2.ROTATE_180))]
     vectors = embedder.embed(images)
     recognitions = []
     winners: list[np.ndarray] = []
