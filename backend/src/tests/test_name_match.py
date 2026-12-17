@@ -114,6 +114,13 @@ class NameCheckTest(DatabaseTestCase):
             check.refine(self.session, Recognition(None, [ELVES_EN, RING], 0.01), IMAGE)
         self.assertEqual(1, reader.reads)
 
+    def test_an_empty_read_is_tried_again(self):
+        reader = FakeReader("")
+        check = NameCheck(reader, min_margin=0.05, min_similarity=0.75)
+        for _ in range(2):
+            check.refine(self.session, Recognition(None, [ELVES_EN, RING], 0.01), IMAGE)
+        self.assertEqual(2, reader.reads)
+
     def test_a_read_is_reused_only_for_the_card_it_was_read_for(self):
         reader = FakeReader("Elfen von Llanowar")
         check = NameCheck(reader, min_margin=0.05, min_similarity=0.75)

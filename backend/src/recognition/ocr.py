@@ -102,8 +102,12 @@ class NameReader:
         if self._engine is None:
             self.start()
             return ReadName("", 0.0)
-        with self._lock:
-            output = self._engine(name_line(card), use_det=False, use_cls=False, use_rec=True)
+        try:
+            with self._lock:
+                output = self._engine(name_line(card), use_det=False, use_cls=False, use_rec=True)
+        except Exception:
+            logger.exception("Reading a name line failed")
+            return ReadName("", 0.0)
         texts, scores = getattr(output, "txts", None), getattr(output, "scores", None)
         if not texts:
             return ReadName("", 0.0)
@@ -227,13 +231,18 @@ class NameCheck:
         return replace(recognition, candidates=[found, *recognition.candidates][:len(recognition.candidates)], margin=0.0)
 
     def _read(self, image: np.ndarray, seen_as: str) -> str:
-        """The read name of the card image, taken from an earlier read of an image that looked the same and was seen as the same card."""
+        """
+        The read name of the card image, taken from an earlier read of an image that looked the same
+        and was seen as the same card. Empty reads are not remembered, so a card in view while the
+        model was still loading is read once it is ready.
+        """
         thumbnail = fingerprint(image)
         for card, known, read in self._reads:
             if card == seen_as and float(np.abs(known - thumbnail).mean()) < SAME_SLOT_DIFFERENCE:
                 return read
         read = self._reader.read(image).text
-        self._reads = [(seen_as, thumbnail, read), *self._reads][:CACHED_READS]
+        if read:
+            self._reads = [(seen_as, thumbnail, read), *self._reads][:CACHED_READS]
         return read
 
     @staticmethod

@@ -57,6 +57,11 @@ class FailingLoadTest(unittest.TestCase):
             self.assertFalse(reader.load())
             self.assertEqual(ReadName("", 0.0), reader.read(named_card("Sol Ring")))
 
+    def test_a_failing_read_reads_nothing(self):
+        broken = mock.Mock(side_effect=RuntimeError("bad input"))
+        with mock.patch.object(READER, "_engine", broken):
+            self.assertEqual(ReadName("", 0.0), READER.read(named_card("Sol Ring")))
+
     def test_a_reader_not_loaded_yet_reads_nothing_and_starts_loading(self):
         reader = NameReader(Path(tempfile.gettempdir()) / "pandaemonium-test-models" / "later")
         with mock.patch.object(reader, "start") as start:
