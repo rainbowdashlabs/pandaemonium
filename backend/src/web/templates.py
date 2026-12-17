@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from recognition.templates import HINT_OFFSET, HINT_SIZE, TEMPLATES, TITLE_SIZE, Rect, marker_cells
+from recognition.templates import HINT_OFFSET, HINT_SIZE, PRINTABLE, TITLE_SIZE, Rect, marker_cells
 from web.auth import CurrentUser
 
 router = APIRouter(tags=["templates"])
@@ -44,7 +44,7 @@ class TemplateView(BaseModel):
 
 @router.get("/templates")
 def list_templates(_: CurrentUser) -> list[TemplateView]:
-    """Both scan sheets: the single card sheet and the grid."""
+    """The printable scan sheets: the single card sheet and the grid."""
     return [TemplateView(
         name=template.name, width=template.width, height=template.height,
         markers=[MarkerView(id=marker.id, rect=RectView.of(marker.rect), cells=marker_cells(marker.id))
@@ -53,4 +53,4 @@ def list_templates(_: CurrentUser) -> list[TemplateView]:
         white=RectView.of(template.white), grey=RectView.of(template.grey), black=RectView.of(template.black),
         scale_bar=RectView.of(template.scale_bar), title_at=template.title_at, title_size=TITLE_SIZE,
         hint_size=HINT_SIZE, hint_offset=HINT_OFFSET,
-    ) for template in TEMPLATES.values()]
+    ) for template in PRINTABLE]

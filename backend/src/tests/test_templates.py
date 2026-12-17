@@ -5,8 +5,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from recognition.templates import (CAP_HEIGHT, GRID, HINT_OFFSET, HINT_SIZE, MARKER_CELLS, MARKER_TEMPLATES, SINGLE,
-                                   TEMPLATES, TITLE_SIZE, Rect, marker_cells, sheet_geometry)
+from recognition.templates import (CAP_HEIGHT, FEEDER, GRID, HINT_OFFSET, HINT_SIZE, MARKER_CELLS, MARKER_TEMPLATES,
+                                   PRINTABLE, SINGLE, TEMPLATES, TITLE_SIZE, Rect, marker_cells, sheet_geometry)
 from tests.auth_client import app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
 
@@ -21,7 +21,7 @@ def overlaps(a: Rect, b: Rect) -> bool:
 
 class TemplateGeometryTest(unittest.TestCase):
     def test_sheets_are_a4_and_everything_lies_inside_the_printable_area(self):
-        for template in TEMPLATES.values():
+        for template in PRINTABLE:
             self.assertEqual(A4, tuple(sorted((template.width, template.height))))
             parts = [marker.rect for marker in template.markers] + list(template.slots) + [
                 template.white, template.grey, template.black, template.scale_bar]
@@ -34,7 +34,7 @@ class TemplateGeometryTest(unittest.TestCase):
     def test_no_two_parts_overlap(self):
         for template in TEMPLATES.values():
             parts = [marker.rect for marker in template.markers] + list(template.slots) + [
-                template.white, template.grey, template.black, template.scale_bar]
+                template.white, template.grey, template.black] + ([template.scale_bar] if template.scale_bar else [])
             for index, part in enumerate(parts):
                 for other in parts[index + 1:]:
                     self.assertFalse(overlaps(part, other), (template.name, part, other))
@@ -56,7 +56,8 @@ class TemplateGeometryTest(unittest.TestCase):
             return max(dx, dy)
 
         for template in TEMPLATES.values():
-            parts = list(template.slots) + [template.white, template.grey, template.black, template.scale_bar]
+            parts = list(template.slots) + [template.white, template.grey, template.black] + (
+                [template.scale_bar] if template.scale_bar else [])
             for marker in template.markers:
                 zone = 2 * marker.rect.width / MARKER_CELLS
                 for part in parts + [other.rect for other in template.markers if other is not marker]:
@@ -65,7 +66,7 @@ class TemplateGeometryTest(unittest.TestCase):
                                             template.height - marker.rect.y - marker.rect.height), zone)
 
     def test_title_and_hint_stay_inside_the_printable_area_above_the_slots(self):
-        for template in TEMPLATES.values():
+        for template in PRINTABLE:
             title_top = template.title_at[1] - TITLE_SIZE * CAP_HEIGHT
             hint_bottom = template.title_at[1] + HINT_OFFSET + HINT_SIZE * 0.25
             self.assertGreaterEqual(title_top, PRINTER_MARGIN, template.name)
@@ -79,7 +80,9 @@ class TemplateGeometryTest(unittest.TestCase):
         self.assertTrue(all((slot.width, slot.height) == (63, 88) for template in TEMPLATES.values() for slot in template.slots))
         self.assertEqual({0, 1, 2, 3}, {marker.id for marker in SINGLE.markers})
         self.assertEqual({10, 11, 12, 13, 14, 15}, {marker.id for marker in GRID.markers})
+        self.assertEqual({20, 21, 22, 23}, {marker.id for marker in FEEDER.markers})
         self.assertIs(GRID, MARKER_TEMPLATES[14])
+        self.assertIs(FEEDER, MARKER_TEMPLATES[22])
 
     def test_marker_cells_decode_as_their_id(self):
         cells = np.array(marker_cells(13), np.uint8)
@@ -91,7 +94,7 @@ class TemplateGeometryTest(unittest.TestCase):
 
 
 class TemplateApiTest(DatabaseTestCase):
-    def test_signed_in_users_get_both_sheets(self):
+    def test_signed_in_users_get_both_printable_sheets(self):
         make_user("alice")
         with signed_in("alice") as client:
             sheets = {sheet["name"]: sheet for sheet in client.get("/api/templates").json()}
@@ -102,9 +105,9 @@ class TemplateApiTest(DatabaseTestCase):
 
 
 class FeederSheetTest(unittest.TestCase):
-    def test_the_card_feeder_carries_the_single_sheet_as_it_is(self):
+    def test_the_card_feeder_carries_its_sheet_as_the_app_looks_for_it(self):
         """
-        The printed feeder's deck is built from sheet.json, so it has to match the single sheet the
+        The printed feeder's deck is built from sheet.json, so it has to match the feeder sheet the
         app looks for; `python -m cli feeder-sheet` prints its content anew.
         """
-        self.assertEqual(sheet_geometry(SINGLE), json.loads(FEEDER_SHEET.read_text()))
+        self.assertEqual(sheet_geometry(FEEDER), json.loads(FEEDER_SHEET.read_text()))

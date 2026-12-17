@@ -5,7 +5,7 @@ import numpy as np
 
 from recognition.scan import STEADY_DIFFERENCE, fingerprint
 from recognition.sheet import Balance, find_sheet, is_empty
-from recognition.templates import GRID, SINGLE
+from recognition.templates import FEEDER, GRID, SINGLE
 from tests.recognition_fixtures import card_image
 from tests.sheet_fixtures import photograph, render_sheet
 
@@ -22,6 +22,11 @@ class SheetDetectionTest(unittest.TestCase):
         self.assertEqual(("single", 4), (found.template.name, found.markers))
         self.assertTrue(found.slots[0].occupied)
         self.assertLess(difference(found.slots[0].image[30:-30, 30:-30], card[30:-30, 30:-30]), 25)
+
+    def test_finds_the_card_feeder_deck_by_its_own_markers(self):
+        found = find_sheet(photograph(render_sheet(FEEDER, {0: card_image(1)})))
+        self.assertEqual(("feeder", 4, True), (found.template.name, found.markers, found.slots[0].occupied))
+        self.assertTrue(found.balance.plausible)
 
     def test_grid_slots_with_and_without_cards(self):
         cards = {0: card_image(1), 4: card_image(2)}

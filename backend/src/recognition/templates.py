@@ -35,11 +35,12 @@ class Marker:
 @dataclass(frozen=True)
 class Template:
     """
-    A printable A4 sheet: its size, the markers that locate it in a camera image, the card slots,
-    the white, grey and black reference patches for the colour balance (inside the markers' frame,
-    so whenever the camera sees the markers it sees the patches), a 50 mm scale bar to check
-    that the printer kept the size, and the baseline of the title (TITLE_SIZE mm high, a hint of
-    HINT_SIZE mm HINT_OFFSET mm below it).
+    A scan sheet: its size, the markers that locate it in a camera image, the card slots, the
+    white, grey and black reference patches for the colour balance (inside the markers' frame, so
+    whenever the camera sees the markers it sees the patches). A printable A4 sheet also has a
+    50 mm scale bar to check that the printer kept the size and the baseline of its title
+    (TITLE_SIZE mm high, a hint of HINT_SIZE mm HINT_OFFSET mm below it); the card feeder's deck
+    carries its markers and patches printed in, so it has neither.
     """
 
     name: str
@@ -50,8 +51,8 @@ class Template:
     white: Rect
     grey: Rect
     black: Rect
-    scale_bar: Rect
-    title_at: tuple[float, float]
+    scale_bar: Rect | None = None
+    title_at: tuple[float, float] | None = None
 
 
 def _square(x: float, y: float, size: float = 20.0) -> Rect:
@@ -77,7 +78,16 @@ GRID = Template(
     scale_bar=Rect(123.5, 199, 50, 3), title_at=(148.5, 9.8),
 )
 
-TEMPLATES = {template.name: template for template in (SINGLE, GRID)}
+FEEDER = Template(
+    name="feeder", width=214.0, height=212.0,
+    markers=(Marker(20, _square(78, 44)), Marker(21, _square(150, 44)), Marker(22, _square(150, 184)),
+             Marker(23, _square(78, 184))),
+    slots=(Rect(73.5, 80.0, CARD_WIDTH_MM, CARD_HEIGHT_MM),),
+    white=_square(106, 51, 10), grey=_square(119, 51, 10), black=_square(132, 51, 10),
+)
+
+PRINTABLE = (SINGLE, GRID)
+TEMPLATES = {template.name: template for template in (SINGLE, GRID, FEEDER)}
 MARKER_TEMPLATES = {marker.id: template for template in TEMPLATES.values() for marker in template.markers}
 
 

@@ -22,7 +22,8 @@ def render_sheet(template: Template, cards: dict[int, np.ndarray], scale: float 
                                                              interpolation=cv2.INTER_NEAREST)[..., None]
     cv2.rectangle(image, *_box(template.grey, scale), (128, 128, 128), -1)
     cv2.rectangle(image, *_box(template.black, scale), (12, 12, 12), -1)
-    cv2.rectangle(image, *_box(template.scale_bar, scale), (0, 0, 0), -1)
+    if template.scale_bar is not None:
+        cv2.rectangle(image, *_box(template.scale_bar, scale), (0, 0, 0), -1)
     for index, card in cards.items():
         (left, top), (right, bottom) = _box(template.slots[index], scale)
         image[top:bottom + 1, left:right + 1] = cv2.resize(card, (right - left + 1, bottom - top + 1))

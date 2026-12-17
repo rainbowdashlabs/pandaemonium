@@ -12,7 +12,7 @@ from recognition.embedding import FastEmbedder
 from recognition.ocr import NameCheck, NameReader
 from recognition.capture_evaluation import evaluate_captures, report_captures
 from recognition.evaluation import evaluate, report
-from recognition.templates import SINGLE, sheet_geometry
+from recognition.templates import FEEDER, sheet_geometry
 from services.passwords import PasswordRejected
 from services.users import UserRejected, create_user
 from web.settings import settings
@@ -98,7 +98,8 @@ def main() -> int:
     kept.add_argument("--limit", type=int, help="At most this many scans, oldest first")
     kept.add_argument("--surround", action="store_true",
                       help="Cut the card out again from the camera picture kept around it (newer scans only)")
-    commands.add_parser("feeder-sheet", help="Print the single sheet's geometry, as hardware/card-feeder/sheet.json holds it")
+    commands.add_parser("feeder-sheet",
+                        help="Print the card feeder's sheet geometry, as hardware/card-feeder/sheet.json holds it")
     arguments = parser.parse_args()
     if arguments.command == "create-admin":
         return create_admin(arguments.username)
@@ -107,7 +108,7 @@ def main() -> int:
     if arguments.command == "evaluate-captures":
         return evaluate_kept_captures(arguments.ocr, arguments.user, arguments.limit, arguments.surround)
     if arguments.command == "feeder-sheet":
-        print(json.dumps(sheet_geometry(SINGLE), indent=2))
+        print(json.dumps(sheet_geometry(FEEDER), indent=2))
         return 0
     return 2
 
