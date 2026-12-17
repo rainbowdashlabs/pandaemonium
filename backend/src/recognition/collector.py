@@ -70,6 +70,12 @@ def parse_collector(lines: list[str], known_sets: set[str]) -> tuple[str, str, s
     return None
 
 
+def collector_text(found: tuple[str, str, str | None]) -> str:
+    """Set code, number and language as the card prints them, such as `VOW · 252 · EN`."""
+    code, number, lang = found
+    return " · ".join(part for part in (code.upper(), number, lang.upper() if lang else None) if part)
+
+
 def find_printing(session: Session, found: tuple[str, str, str | None]) -> Printing | None:
     """The printing of that set and collector number, in the language read where there is one in it."""
     code, number, lang = found

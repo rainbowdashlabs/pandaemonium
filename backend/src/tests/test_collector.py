@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 
 from db.engine import SessionFactory
-from recognition.collector import DETAIL_SCALE, detail_image, find_printing, parse_collector, set_codes
+from recognition.collector import (DETAIL_SCALE, collector_text, detail_image, find_printing, parse_collector,
+                                   set_codes)
 from recognition.detection import CARD_HEIGHT, CARD_WIDTH
 from recognition.ocr import NameCheck
 from recognition.search import Recognition
@@ -33,6 +34,12 @@ class ParseCollectorTest(unittest.TestCase):
         self.assertIsNone(parse_collector(["236/249", "Wizards of the Coast"], SETS))
         self.assertIsNone(parse_collector(["XLN DE ZACK"], SETS))
         self.assertIsNone(parse_collector([], SETS))
+
+
+class CollectorTextTest(unittest.TestCase):
+    def test_shows_set_number_and_language(self):
+        self.assertEqual("VOW · 252 · EN", collector_text(("vow", "252", "en")))
+        self.assertEqual("J22 · 98", collector_text(("j22", "98", None)))
 
 
 class DetailImageTest(unittest.TestCase):
@@ -72,12 +79,16 @@ class CollectorCheckTest(DatabaseTestCase):
         self.assertEqual((LLANOWAR, GERMAN_ELVES, "de"), (best.oracle_id, best.printing_id, best.lang))
         self.assertTrue(result.printing_read)
         self.assertEqual(0.05, result.margin)
-        self.assertEqual("314/280 C / M19 DE ARTIST", result.read_collector)
+        self.assertEqual("M19 · 314 · DE", result.read_collector)
 
     def test_a_collector_line_no_other_evidence_supports_is_only_shown(self):
         result, _ = self.refine(("314/280 C", "M19 DE ARTIST"), Recognition(CORNERS, [RING], 0.01))
         self.assertEqual((SOL_RING, False), (result.candidates[0].oracle_id, result.printing_read))
-        self.assertEqual("314/280 C / M19 DE ARTIST", result.read_collector)
+        self.assertEqual("M19 · 314 · DE", result.read_collector)
+
+    def test_a_line_without_a_known_set_is_shown_as_read(self):
+        result, _ = self.refine(("236/249", "Wizards of the Coast"), Recognition(CORNERS, [RING, ELVES_EN], 0.01))
+        self.assertEqual(("236/249 / Wizards of the Coast", False), (result.read_collector, result.printing_read))
 
     def test_without_a_frame_or_corners_the_collector_line_is_not_read(self):
         reader = FakeReader("", ("314/280 C", "M19 DE ARTIST"))

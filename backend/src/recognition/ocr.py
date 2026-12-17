@@ -13,7 +13,8 @@ from sqlalchemy import exists, func, literal, select, text
 from sqlalchemy.orm import Session
 
 from db.cards import Card, Printing
-from recognition.collector import collector_area, detail_image, find_printing, parse_collector, set_codes
+from recognition.collector import (collector_area, collector_text, detail_image, find_printing, parse_collector,
+                                   set_codes)
 from recognition.results import Candidate, Recognition
 from recognition.scan import SAME_SLOT_DIFFERENCE, fingerprint
 
@@ -378,8 +379,9 @@ class NameCheck:
                    seen_as: str) -> tuple[str, Printing | None] | None:
         """
         The collector line read on the card in the frame, cut out at full detail, and the printing
-        it names, if any; remembered like the name. None without a frame, without corners, or when
-        nothing is read there.
+        it names, if any; remembered like the name. The line is set code, number and language where
+        they are made out (`collector_text`), else everything read there. None without a frame,
+        without corners, or when nothing is read there.
         """
         if frame is None or not corners:
             return None
@@ -396,7 +398,9 @@ class NameCheck:
         if self._sets is None:
             self._sets = set_codes(session)
         parsed = parse_collector(lines, self._sets)
-        return " / ".join(lines), find_printing(session, parsed) if parsed else None
+        if parsed is None:
+            return " / ".join(lines), None
+        return collector_text(parsed), find_printing(session, parsed)
 
     def _agrees(self, printing: Printing, recognition: Recognition, match: NameMatch | None) -> bool:
         """Whether the image search's candidates or a name read by `min_similarity` point to the printing's card as well."""
