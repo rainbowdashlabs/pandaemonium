@@ -4,11 +4,14 @@ import {useConfirm} from '@emberbox/ui'
 import {computed, onMounted, ref} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {type CardSummary, fetchTags, type Tag} from '../api/cards'
-import {type Board, BOARDS, changeDeck, changeDeckCard, type Deck, type DeckCard, deleteDeck, fetchDeck, FORMATS, moveDeckCard} from '../api/decks'
+import {
+    type Board, BOARDS, changeDeck, changeDeckCard, type ComboCard, type Deck, type DeckCard, deleteDeck, fetchDeck, FORMATS, moveDeckCard,
+} from '../api/decks'
 import CardDetailModal from '../components/cards/CardDetailModal.vue'
 import SymbolText from '../components/cards/SymbolText.vue'
 import AddToDeckModal from '../components/decks/AddToDeckModal.vue'
 import DeckAnalysis from '../components/decks/DeckAnalysis.vue'
+import DeckCombos from '../components/decks/DeckCombos.vue'
 import DeckBuilder from '../components/decks/DeckBuilder.vue'
 import DeckListModals from '../components/decks/DeckListModals.vue'
 import OwnershipBadge from '../components/decks/OwnershipBadge.vue'
@@ -107,6 +110,11 @@ async function addCard(card: CardSummary, board: Board) {
     }
 }
 
+/** Puts a card a combo lacks into the main deck. */
+function addComboCard(card: ComboCard) {
+    if (card.oracle_id) void addCard({oracle_id: card.oracle_id, name: card.name} as CardSummary, 'main')
+}
+
 function move(line: DeckCard, board: Board) {
     if (!deck.value || board === line.board) return
     const id = deck.value.id
@@ -203,6 +211,7 @@ onMounted(async () => {
       <UTabs v-model="tab" :items="TABS" :content="false" class="w-full max-w-lg"/>
 
       <DeckAnalysis v-if="tab === 'analysis'" :deck="deck" @add="card => addCard(card, 'main')"/>
+      <DeckCombos v-if="tab === 'analysis'" :deck="deck" @add="card => addComboCard(card)"/>
       <DeckBuilder v-if="tab === 'builder'" :deck="deck" @applied="value => { deck = value; tab = 'cards' }"
                    @show="id => { selected = id }"/>
 

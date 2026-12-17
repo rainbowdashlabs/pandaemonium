@@ -17,6 +17,7 @@ from db.engine import SessionFactory, engine
 from db.migrate import upgrade
 from recognition.embedding import FastEmbedder
 from recognition.ocr import NameReader
+from services.combos import ComboFinder
 from recognition.index import build_index
 from services.card_data import sync_cards
 from services.jobs import JobKind, JobRunner
@@ -75,6 +76,7 @@ async def lifespan(application: FastAPI):
     scryfall = Scryfall(client)
     embedder = FastEmbedder(settings.embedding_model, settings.model_dir, EMBEDDING_DIMENSIONS)
     application.state.embedder = embedder
+    application.state.combo_finder = ComboFinder(client) if settings.combos_enabled else None
     application.state.name_reader = NameReader(settings.model_dir / "rapidocr") if settings.ocr_enabled else None
     if application.state.name_reader is not None:
         application.state.name_reader.start()

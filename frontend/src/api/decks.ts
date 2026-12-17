@@ -152,4 +152,30 @@ export interface Analysis {
     checks: AnalysisCheck[]
 }
 
+/** A card a combo uses, with the copies the collection holds. */
+export interface ComboCard {
+    oracle_id: string | null
+    name: string
+    owned: number
+}
+
+/** A combo from Commander Spellbook and the cards the deck lacks for it. */
+export interface Combo {
+    id: string
+    cards: ComboCard[]
+    results: string[]
+    description: string
+    link: string
+    missing: ComboCard[]
+}
+
+/** The deck's combos, and those one card would complete; `available` is false when Commander Spellbook cannot be asked. */
+export interface Combos {
+    available: boolean
+    included: Combo[]
+    almost: Combo[]
+}
+
+export const fetchCombos = (id: number) => request<Combos>('GET', `/decks/${id}/combos`)
+
 export const fetchAnalysis = (id: number) => request<Analysis>('GET', `/decks/${id}/analysis`)

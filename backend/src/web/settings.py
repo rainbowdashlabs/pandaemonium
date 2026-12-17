@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     card_languages: str = "en,de"
     ocr_enabled: bool = True
     ocr_min_similarity: float = 0.75
+    combos_enabled: bool = True
     analysis_targets: Path | None = None
 
     model_config = SettingsConfigDict(env_file=".env")
