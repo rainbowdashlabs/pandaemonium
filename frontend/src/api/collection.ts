@@ -74,6 +74,9 @@ export const addToCollection = (entry: {
 export const changeEntry = (id: number, change: { quantity?: number, location_id?: number | null }) =>
     request<Entry | null>('PATCH', `/collection/${id}`, change)
 
+/** Turns one copy of the entry into foil or not; the entry holding that copy afterwards. */
+export const refinishCopy = (id: number, foil: boolean) => request<Entry>('POST', `/collection/${id}/finish`, {foil})
+
 export const removeEntry = (id: number) => request<void>('DELETE', `/collection/${id}`)
 
 /** Merges a card's entries at a location into one entry without a printing per finish. */

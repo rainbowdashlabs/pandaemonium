@@ -12,7 +12,8 @@ from db.cards import Card, Printing
 from db.collection import CollectionEntry, Location
 from services.card_list import CardMatcher, parse_list
 from services.captures import CaptureRejected, label_capture, open_capture
-from services.collection import MAX_QUANTITY, CollectionRejected, add_cards, add_many, change_entry, merge_printings, own_entry, own_location
+from services.collection import (MAX_QUANTITY, CollectionRejected, add_cards, add_many, change_entry, merge_printings,
+                                 own_entry, own_location, refinish_copy)
 from services.deck_rules import is_basic_land
 from services.ids import as_uuid
 from web.auth import CurrentUser, DatabaseSession
@@ -77,6 +78,12 @@ class EntryChange(BaseModel):
 
     quantity: int | None = Field(default=None, ge=0, le=MAX_QUANTITY)
     location_id: int | None = None
+
+
+class Finish(BaseModel):
+    """The finish one copy is to have."""
+
+    foil: bool
 
 
 class ListImport(BaseModel):
@@ -278,6 +285,19 @@ def change_collection_entry(entry_id: int, change: EntryChange, user: CurrentUse
         raise _rejected(rejected)
     if result is None:
         return None
+    session.flush()
+    return _entry_view(result, session.get(Card, result.oracle_id),
+                       session.get(Location, result.location_id) if result.location_id else None,
+                       session.get(Printing, result.printing_id) if result.printing_id else None)
+
+
+@router.post("/collection/{entry_id}/finish")
+def refinish_collection_copy(entry_id: int, finish: Finish, user: CurrentUser, session: DatabaseSession) -> EntryView:
+    """Turns one copy of the entry into foil or not (see `refinish_copy`) and returns the entry holding it now."""
+    try:
+        result = refinish_copy(session, own_entry(session, user.id, entry_id), finish.foil)
+    except CollectionRejected as rejected:
+        raise _rejected(rejected)
     session.flush()
     return _entry_view(result, session.get(Card, result.oracle_id),
                        session.get(Location, result.location_id) if result.location_id else None,

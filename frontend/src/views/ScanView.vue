@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {ApiError} from '../api/client'
-import {addToCollection, changeEntry, fetchLocations, type Location} from '../api/collection'
+import {addToCollection, changeEntry, fetchLocations, type Location, refinishCopy} from '../api/collection'
 import LocationSelect from '../components/collection/LocationSelect.vue'
 import CheckStatus from '../components/checks/CheckStatus.vue'
 import CardFinder from '../components/scan/CardFinder.vue'
@@ -246,6 +246,27 @@ function draw(outlines: Outline[], width: number, height: number, guideFrame: bo
 function stop() {
     camera.stop()
     best.value = null
+}
+
+/**
+ * Marks one added card as foil or not after the fact: only that copy changes finish, so it may
+ * move to another entry, and the cards that shared its old or new entry show the counts after it.
+ */
+async function toggleFoil(entry: Added) {
+    try {
+        const result = await refinishCopy(entry.entryId, !entry.foil)
+        const before = entry.entryId
+        for (const other of added.value) {
+            if (other === entry) continue
+            if (result.id !== before && other.entryId === before) other.quantity -= 1
+            if (other.entryId === result.id) other.quantity = result.quantity
+        }
+        entry.entryId = result.id
+        entry.foil = result.foil
+        entry.quantity = result.quantity
+    } catch (failure) {
+        toast.add({title: errorMessage(failure), color: 'error'})
+    }
 }
 
 /** Takes back one added card: one copy less in the collection, or, scanned into a deck, out of the deck and back where it came from. */
@@ -497,6 +518,10 @@ onBeforeUnmount(() => {
                   {{ [entry.setCode?.toUpperCase(), entry.foil ? t('collection.foil') : null].filter(Boolean).join(' · ') }}
                 </span>
               </span>
+              <UButton v-if="!entry.undone" size="sm" :color="entry.foil ? 'warning' : 'neutral'"
+                       :variant="entry.foil ? 'soft' : 'ghost'" icon="i-lucide-sparkles"
+                       :aria-label="entry.foil ? t('scan.markPlain') : t('scan.markFoil')"
+                       :title="entry.foil ? t('scan.markPlain') : t('scan.markFoil')" @click="toggleFoil(entry)"/>
               <UButton v-if="!entry.undone" size="sm" color="neutral" variant="ghost" icon="i-lucide-undo-2"
                        :aria-label="t('scan.undo')" @click="undo(entry)"/>
             </li>
