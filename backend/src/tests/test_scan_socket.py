@@ -16,6 +16,7 @@ from tests.auth_client import app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
 from tests.recognition_fixtures import IMAGE_SEEDS, FakeEmbedder, card_image, index_fixture_printings, photographed
 from recognition.templates import GRID
+from tests.test_name_match import FakeReader
 from tests.scryfall_fixtures import DELVER, GERMAN_ELVES, LLANOWAR, FakeScryfall
 from tests.sheet_fixtures import photograph as photograph_sheet, render_sheet
 from web.settings import settings
@@ -119,6 +120,20 @@ class ScanSocketTest(DatabaseTestCase):
             socket.send_bytes(self.elves)
             best = socket.receive_json()["slots"][0]["best"]
         self.assertEqual(("Llanowar Elves", "Elfen von Llanowar"), (best["name"], best["printed_name"]))
+
+    def test_the_read_name_books_the_german_printing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
+        with mock.patch.object(main.app.state, "name_reader", FakeReader("Elfen von Llanowar"), create=True), \
+                self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
+            socket.send_text('{"printing": "keep"}')
+            added = []
+            for _ in range(3):
+                socket.send_bytes(self.elves)
+                added += socket.receive_json()["added"]
+        self.assertEqual(["Elfen von Llanowar"], [card["card"]["printed_name"] for card in added])
+        entries = self.alice.get("/api/collection").json()["entries"]
+        self.assertEqual([(GERMAN_ELVES, "de")], [(entry["printing_id"], entry["lang"]) for entry in entries])
 
     def test_unreadable_frames_are_reported_and_the_scan_goes_on(self):
         with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:

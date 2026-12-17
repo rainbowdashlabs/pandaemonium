@@ -8,6 +8,7 @@ from db.engine import SessionFactory
 from db.migrate import upgrade
 from db.users import Role
 from recognition.embedding import FastEmbedder
+from recognition.ocr import NameCheck, NameReader
 from recognition.evaluation import evaluate, report
 from services.passwords import PasswordRejected
 from services.users import UserRejected, create_user
@@ -32,15 +33,20 @@ def create_admin(username: str) -> int:
     return 0
 
 
-def evaluate_recognition(folder: str) -> int:
-    """Recognises the photos in a folder, named after the cards they show, and prints how well it went."""
+def evaluate_recognition(folder: str, ocr: bool) -> int:
+    """
+    Recognises the photos in a folder, named after the cards they show, and prints how well it
+    went; with `ocr` the name line is read where the image alone is not enough, as in the app.
+    """
     path = Path(folder)
     if not path.is_dir():
         print(f"{folder} is no folder.", file=sys.stderr)
         return 1
     upgrade(settings.database_url)
     with SessionFactory() as session:
-        print(report(evaluate(session, FastEmbedder(settings.embedding_model, settings.model_dir, EMBEDDING_DIMENSIONS), path)))
+        embedder = FastEmbedder(settings.embedding_model, settings.model_dir, EMBEDDING_DIMENSIONS)
+        names = NameCheck(NameReader(), settings.recognition_min_margin, settings.ocr_min_similarity) if ocr else None
+        print(report(evaluate(session, embedder, path, names)))
     return 0
 
 
@@ -53,11 +59,12 @@ def main() -> int:
     evaluation = commands.add_parser(
         "evaluate-recognition", help="Measure card recognition on photos named after the cards they show")
     evaluation.add_argument("folder")
+    evaluation.add_argument("--ocr", action="store_true", help="Read the name line where the image is not enough")
     arguments = parser.parse_args()
     if arguments.command == "create-admin":
         return create_admin(arguments.username)
     if arguments.command == "evaluate-recognition":
-        return evaluate_recognition(arguments.folder)
+        return evaluate_recognition(arguments.folder, arguments.ocr)
     return 2
 
 

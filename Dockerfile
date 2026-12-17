@@ -15,7 +15,11 @@ FROM python:3.14-slim AS runtime
 WORKDIR /app
 RUN pip install --no-cache-dir pipenv
 COPY backend/Pipfile backend/Pipfile.lock ./
-RUN pipenv sync --system && pip uninstall -y pipenv
+RUN pipenv sync --system \
+ && headless=$(pip show opencv-python-headless | sed -n 's/^Version: //p') \
+ && pip uninstall -y pipenv opencv-python opencv-python-headless \
+ && pip install --no-cache-dir --no-deps "opencv-python-headless==$headless" \
+ && python -c "import cv2, rapidocr_onnxruntime"
 
 FROM runtime AS production
 LABEL org.opencontainers.image.title="Pandaemonium" \

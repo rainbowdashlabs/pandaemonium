@@ -73,3 +73,11 @@ def photographed(card: np.ndarray, sideways: bool = False, angle: float | None =
     warped = cv2.warpPerspective(card, matrix, (1280, 720))
     mask = cv2.warpPerspective(np.full((height, width), 255, np.uint8), matrix, (1280, 720))
     return np.where(mask[..., None] > 0, warped, frame)
+
+
+def named_card(name: str, seed: int = 1) -> np.ndarray:
+    """A card image like `card_image` with a light name bar at the top holding the name, as real cards have."""
+    image = card_image(seed)
+    cv2.rectangle(image, (18, 26), (CARD_WIDTH - 18, 76), (215, 225, 230), -1)
+    cv2.putText(image, name, (30, 62), cv2.FONT_HERSHEY_DUPLEX, 0.95, (25, 25, 25), 2, cv2.LINE_AA)
+    return image

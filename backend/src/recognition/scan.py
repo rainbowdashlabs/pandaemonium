@@ -4,7 +4,7 @@ from enum import StrEnum
 import cv2
 import numpy as np
 
-from recognition.search import Candidate, Recognition
+from recognition.results import Candidate, Recognition
 
 
 class ScanEvent(StrEnum):
