@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -8,45 +7,14 @@ from sqlalchemy.orm import Session
 from db.cards import Card, Printing, PrintingEmbedding
 from recognition.detection import find_card, guide_crop
 from recognition.embedding import Embedder
+from recognition.ocr import NameCheck
+from recognition.results import Candidate, Recognition
 from recognition.sheet import find_sheet
-from services.deck_rules import is_basic_type_line
+
 
 NEIGHBOURS = 400
 EDGE_SEARCH_WIDTH = 960
 CARDS = 3
-
-
-@dataclass(frozen=True)
-class Candidate:
-    """A card the image may show, with the most similar of its printings and that printing's printed name (a German name, say)."""
-
-    oracle_id: str
-    name: str
-    similarity: float
-    printing_id: str
-    set_code: str
-    collector_number: str
-    image_normal: str | None
-    type_line: str = ""
-    printed_name: str | None = None
-
-    @property
-    def basic_land(self) -> bool:
-        """Whether the card is a basic land, whose printing is always kept to show its artwork."""
-        return is_basic_type_line(self.type_line)
-
-
-@dataclass(frozen=True)
-class Recognition:
-    """
-    What a frame shows: the card's corners in the frame if its edges were found, and up to three
-    candidates, best first. `margin` is how much more similar the best card is than the second; a
-    small margin marks an uncertain result.
-    """
-
-    corners: list[tuple[float, float]] | None
-    candidates: list[Candidate]
-    margin: float
 
 
 def nearest_cards(session: Session, vector: list[float], model: str) -> tuple[list[Candidate], float]:
@@ -60,18 +28,19 @@ def nearest_cards(session: Session, vector: list[float], model: str) -> tuple[li
     distance = PrintingEmbedding.embedding.cosine_distance(vector)
     rows = session.execute(
         select(Printing.scryfall_id, Printing.oracle_id, Printing.set_code, Printing.collector_number,
-               Printing.image_normal, Card.name, Card.type_line, Printing.printed_name, distance)
+               Printing.image_normal, Card.name, Card.type_line, Printing.printed_name, Printing.lang, distance)
         .select_from(PrintingEmbedding)
         .join(Printing, Printing.scryfall_id == PrintingEmbedding.scryfall_id)
         .join(Card, Card.oracle_id == Printing.oracle_id)
         .where(PrintingEmbedding.model == model)
         .order_by(distance).limit(NEIGHBOURS)).all()
     candidates: dict[str, Candidate] = {}
-    for scryfall_id, oracle_id, set_code, number, image, name, type_line, printed_name, cosine_distance in rows:
+    for scryfall_id, oracle_id, set_code, number, image, name, type_line, printed_name, lang, cosine_distance in rows:
         if oracle_id not in candidates:
             candidates[oracle_id] = Candidate(oracle_id=oracle_id, name=name, similarity=1 - float(cosine_distance),
                                               printing_id=scryfall_id, set_code=set_code, collector_number=number,
-                                              image_normal=image, type_line=type_line, printed_name=printed_name)
+                                              image_normal=image, type_line=type_line, printed_name=printed_name,
+                                              lang=lang)
             if len(candidates) == CARDS:
                 break
     found = list(candidates.values())
@@ -82,17 +51,21 @@ def nearest_cards(session: Session, vector: list[float], model: str) -> tuple[li
 
 
 def recognise_image(session: Session, embedder: Embedder, image: np.ndarray,
-                    corners: list[tuple[float, float]] | None) -> Recognition:
+                    corners: list[tuple[float, float]] | None, names: NameCheck | None = None) -> Recognition:
     """
     Looks up the most similar cards for a straightened card image and for it turned upside down,
     since a card may lie either way round; the way round whose best card is more similar wins.
     """
-    return recognise_images(session, embedder, [(image, corners)])[0]
+    return recognise_images(session, embedder, [(image, corners)], names)[0]
 
 
 def recognise_images(session: Session, embedder: Embedder,
-                     cards: list[tuple[np.ndarray, list[tuple[float, float]] | None]]) -> list[Recognition]:
-    """`recognise_image` for several straightened card images, embedded in one batch."""
+                     cards: list[tuple[np.ndarray, list[tuple[float, float]] | None]],
+                     names: NameCheck | None = None) -> list[Recognition]:
+    """
+    `recognise_image` for several straightened card images, embedded in one batch. With `names`,
+    each result is checked against the card's name line as read by OCR (see `NameCheck.refine`).
+    """
     if not cards:
         return []
     images = [turned for image, _ in cards for turned in (image, cv2.rotate(image, cv2.ROTATE_180))]
@@ -100,12 +73,16 @@ def recognise_images(session: Session, embedder: Embedder,
     recognitions = []
     for index, (_, corners) in enumerate(cards):
         results = [nearest_cards(session, vector, embedder.name) for vector in vectors[2 * index:2 * index + 2]]
-        candidates, margin = max(results, key=lambda result: result[0][0].similarity if result[0] else -1.0)
-        recognitions.append(Recognition(corners=corners, candidates=candidates, margin=margin))
+        turned = max(range(2), key=lambda way: results[way][0][0].similarity if results[way][0] else -1.0)
+        candidates, margin = results[turned]
+        recognition = Recognition(corners=corners, candidates=candidates, margin=margin)
+        if names is not None:
+            recognition = names.refine(session, recognition, images[2 * index + turned])
+        recognitions.append(recognition)
     return recognitions
 
 
-def recognise_free(session: Session, embedder: Embedder, frame: np.ndarray) -> Recognition:
+def recognise_free(session: Session, embedder: Embedder, frame: np.ndarray, names: NameCheck | None = None) -> Recognition:
     """
     Recognises a card held up without a scan sheet: its edges are searched (or the guide frame's
     centre is taken when no edge stands out) on the frame scaled down to EDGE_SEARCH_WIDTH, the
@@ -115,12 +92,12 @@ def recognise_free(session: Session, embedder: Embedder, frame: np.ndarray) -> R
     small = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else frame
     detected = find_card(small)
     if detected is None:
-        return recognise_image(session, embedder, guide_crop(small), None)
+        return recognise_image(session, embedder, guide_crop(small), None, names)
     corners = [(x / scale, y / scale) for x, y in detected.corners]
-    return recognise_image(session, embedder, detected.image, corners)
+    return recognise_image(session, embedder, detected.image, corners, names)
 
 
-def recognise(session: Session, embedder: Embedder, frame: np.ndarray) -> Recognition:
+def recognise(session: Session, embedder: Embedder, frame: np.ndarray, names: NameCheck | None = None) -> Recognition:
     """
     Recognises the card in a camera frame. On a scan sheet the markers locate the slots exactly
     and the sheet's patches balance the colours: the first slot holding a card is searched, and a
@@ -128,8 +105,8 @@ def recognise(session: Session, embedder: Embedder, frame: np.ndarray) -> Recogn
     """
     sheet = find_sheet(frame)
     if sheet is None:
-        return recognise_free(session, embedder, frame)
+        return recognise_free(session, embedder, frame, names)
     occupied = [slot for slot in sheet.slots if slot.occupied]
     if not occupied:
         return Recognition(corners=sheet.slots[0].corners, candidates=[], margin=0.0)
-    return recognise_image(session, embedder, occupied[0].image, occupied[0].corners)
+    return recognise_image(session, embedder, occupied[0].image, occupied[0].corners, names)

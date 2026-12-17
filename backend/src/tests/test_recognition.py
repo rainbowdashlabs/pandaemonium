@@ -14,11 +14,13 @@ from db.engine import SessionFactory
 from recognition.detection import CARD_HEIGHT, CARD_WIDTH, decode_image, find_card, guide_crop
 from recognition.evaluation import evaluate, report
 from recognition.index import build_index, missing_embeddings, small_image_url
+from recognition.ocr import NameCheck
 from recognition.search import nearest_cards, recognise
 from recognition.templates import SINGLE
 from services.card_data import sync_cards
 from tests.auth_client import app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
+from tests.test_name_match import FakeReader
 from tests.recognition_fixtures import (IMAGE_SEEDS, IMAGES, FakeEmbedder, card_image, index_fixture_printings,
                                         photographed)
 from tests.scryfall_fixtures import DELVER, LLANOWAR, FakeScryfall
@@ -191,6 +193,16 @@ class EvaluationTest(IndexedCase):
         self.assertEqual((2, 3), (evaluation.top1, len(evaluation.margins)))
         self.assertEqual([("Sol Ring.png", "Llanowar Elves")], evaluation.misses)
         self.assertIn("Top 1: 66.7%", report(evaluation))
+
+    def test_reading_the_name_line_can_be_measured(self):
+        self.build()
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            cv2.imwrite(str(folder / "Sol Ring.png"), photographed(card_image(IMAGE_SEEDS["m19"])))
+            with SessionFactory() as session:
+                evaluation = evaluate(session, self.embedder, folder, NameCheck(FakeReader("Sol Ring"), 2.0, 0.75))
+        self.assertEqual(1, evaluation.top1)
+        self.assertIn("name line read: yes", report(evaluation))
 
 
 class RecognitionApiTest(DatabaseTestCase):

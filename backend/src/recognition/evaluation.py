@@ -5,9 +5,10 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from db.cards import Card
+from db.cards import Card, Printing
 from recognition.detection import decode_image
 from recognition.embedding import Embedder
+from recognition.ocr import NameCheck
 from recognition.search import recognise
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
@@ -27,6 +28,7 @@ class Evaluation:
     top3: int = 0
     misses: list[tuple[str, str]] = field(default_factory=list)
     margins: list[tuple[float, bool]] = field(default_factory=list)
+    ocr: bool = False
 
     def threshold_table(self) -> list[tuple[float, float, float]]:
         """Per threshold: the share of photos taken as certain, and the share of those that were wrong."""
@@ -43,13 +45,14 @@ def label_of(path: Path) -> str:
     return COPY_SUFFIX.sub("", path.stem).strip()
 
 
-def evaluate(session: Session, embedder: Embedder, folder: Path) -> Evaluation:
+def evaluate(session: Session, embedder: Embedder, folder: Path, names: NameCheck | None = None) -> Evaluation:
     """
     Recognises every photo in `folder`, whose file names are the names of the cards they show, and
     compares the result with that name. Names compare without case; a double-faced card's front
-    face name counts.
+    face name and printed names (German ones, say) count. With `names` the name line is read as in
+    the app, to compare recognition with and without it.
     """
-    result = Evaluation()
+    result = Evaluation(ocr=names is not None)
     for path in sorted(folder.iterdir()):
         if path.suffix.lower() not in IMAGE_SUFFIXES:
             continue
@@ -58,13 +61,17 @@ def evaluate(session: Session, embedder: Embedder, folder: Path) -> Evaluation:
         expected = session.scalar(select(Card.oracle_id).where(
             (func.lower(Card.name) == label.lower()) | (func.lower(func.split_part(Card.name, " // ", 1)) == label.lower())))
         if expected is None:
+            expected = session.scalar(select(Printing.oracle_id).where(
+                (func.lower(Printing.printed_name) == label.lower())
+                | (func.lower(func.split_part(Printing.printed_name, " // ", 1)) == label.lower())).limit(1))
+        if expected is None:
             result.unknown_labels.append(path.name)
             continue
         frame = decode_image(path.read_bytes())
         if frame is None:
             result.unreadable.append(path.name)
             continue
-        recognition = recognise(session, embedder, frame)
+        recognition = recognise(session, embedder, frame, names)
         if not recognition.candidates:
             result.misses.append((path.name, "—"))
             continue
@@ -83,7 +90,8 @@ def report(evaluation: Evaluation) -> str:
     """The evaluation as text for the terminal."""
     checked = max(1, evaluation.photos - len(evaluation.unknown_labels) - len(evaluation.unreadable))
     lines = [
-        f"Photos: {evaluation.photos}, recognised: {len(evaluation.margins)}, card edges found: {evaluation.detected}",
+        f"Photos: {evaluation.photos}, recognised: {len(evaluation.margins)}, card edges found: {evaluation.detected}, "
+        f"name line read: {'yes' if evaluation.ocr else 'no'}",
         f"Top 1: {evaluation.top1 / checked:.1%}   Top 3: {evaluation.top3 / checked:.1%}",
     ]
     if evaluation.unknown_labels:

@@ -1,0 +1,281 @@
+import logging
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from difflib import SequenceMatcher
+from pathlib import Path
+from threading import Lock, Thread
+
+import cv2
+import numpy as np
+from sqlalchemy import exists, func, literal, select, text
+from sqlalchemy.orm import Session
+
+from db.cards import Card, Printing
+from recognition.results import Candidate, Recognition
+from recognition.scan import SAME_SLOT_DIFFERENCE, fingerprint
+
+NAME_TOP = 0.04
+NAME_BOTTOM = 0.11
+NAME_LEFT = 0.05
+NAME_RIGHT = 0.78
+LINE_HEIGHT = 48
+RETRY_MINUTES = 10
+TRIGRAM_THRESHOLD = 0.3
+NAME_POOL = 50
+CACHED_READS = 32
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ReadName:
+    """The text OCR read on a card's name line, and how sure the reader was (0 to 1)."""
+
+    text: str
+    confidence: float
+
+
+def name_line(card: np.ndarray) -> np.ndarray:
+    """
+    The name line of a straightened card image (portrait, the right way up): the strip at the top
+    left of the frame, without the mana cost on the right, in grey, stretched to full contrast and
+    scaled to LINE_HEIGHT pixels, the size the reader works best at.
+    """
+    height, width = card.shape[:2]
+    strip = card[int(height * NAME_TOP):int(height * NAME_BOTTOM), int(width * NAME_LEFT):int(width * NAME_RIGHT)]
+    grey = cv2.cvtColor(strip, cv2.COLOR_BGR2GRAY)
+    low, high = np.percentile(grey, (2, 98))
+    stretched = np.clip((grey.astype(np.float32) - low) * (255.0 / max(high - low, 1.0)), 0, 255).astype(np.uint8)
+    scale = LINE_HEIGHT / stretched.shape[0]
+    resized = cv2.resize(stretched, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    return cv2.cvtColor(resized, cv2.COLOR_GRAY2BGR)
+
+
+class NameReader:
+    """
+    Reads the name line of a card with the English text recogniser of RapidOCR 3 alone (no text
+    detection, the line is cut out already), on the CPU through onnxruntime. The model is
+    downloaded into `model_dir` once (this needs network) and loaded in the background: `start`
+    begins that, and until the model is ready, or when loading failed, `read` reads nothing, so a
+    scan goes on without OCR instead of waiting or failing. A failed load is logged and tried again
+    after RETRY_MINUTES on the next read. One line is read at a time, so the reader is safe to share
+    between threads. The English model failed least on photographed name lines, German ones
+    included; it reads umlauts as plain letters, which the fuzzy name match absorbs.
+    """
+
+    def __init__(self, model_dir: Path):
+        self._model_dir = model_dir
+        self._engine = None
+        self._loading = False
+        self._failed_at: datetime | None = None
+        self._lock = Lock()
+
+    def start(self) -> None:
+        """Loads the model in a background thread unless it is loaded, loading, or failed less than RETRY_MINUTES ago."""
+        with self._lock:
+            recently_failed = self._failed_at is not None and datetime.now(UTC) - self._failed_at < timedelta(minutes=RETRY_MINUTES)
+            if self._engine is not None or self._loading or recently_failed:
+                return
+            self._loading = True
+        Thread(target=self.load, name="ocr-load", daemon=True).start()
+
+    def load(self) -> bool:
+        """Loads the model now; returns whether the reader is ready."""
+        try:
+            from rapidocr import RapidOCR
+            from rapidocr.utils.typings import LangRec
+            self._model_dir.mkdir(parents=True, exist_ok=True)
+            engine = RapidOCR(params={"Global.use_det": False, "Global.use_cls": False,
+                                      "Global.model_root_dir": str(self._model_dir), "Rec.lang_type": LangRec.EN})
+        except Exception:
+            logger.exception("Loading the OCR model into %s failed", self._model_dir)
+            with self._lock:
+                self._loading, self._failed_at = False, datetime.now(UTC)
+            return False
+        with self._lock:
+            self._engine, self._loading, self._failed_at = engine, False, None
+        return True
+
+    def read(self, card: np.ndarray) -> ReadName:
+        """The name on a straightened card image; empty text with confidence 0 when nothing could be read or the model is not ready."""
+        if self._engine is None:
+            self.start()
+            return ReadName("", 0.0)
+        try:
+            with self._lock:
+                output = self._engine(name_line(card), use_det=False, use_cls=False, use_rec=True)
+        except Exception:
+            logger.exception("Reading a name line failed")
+            return ReadName("", 0.0)
+        texts, scores = getattr(output, "txts", None), getattr(output, "scores", None)
+        if not texts:
+            return ReadName("", 0.0)
+        return ReadName(" ".join(str(texts[0]).split()), float(scores[0]))
+
+
+@dataclass(frozen=True)
+class NameMatch:
+    """The card a read name belongs to, the language of the name that matched (`en` for the card's own name) and how closely (0 to 1)."""
+
+    oracle_id: str
+    lang: str
+    similarity: float
+
+
+def _letters(text: str) -> str:
+    return "".join(character for character in text.casefold() if character.isalnum())
+
+
+def name_similarity(read: str, name: str) -> float:
+    """How alike a read text and a name are, ignoring case, spaces and punctuation, which OCR often gets wrong."""
+    first, second = _letters(read), _letters(name)
+    if not first or not second:
+        return 0.0
+    return SequenceMatcher(None, first, second).ratio()
+
+
+def _names_of(session: Session, oracle_ids: list[str]) -> list[tuple[str, str, str]]:
+    """Every English and printed name of the given cards, as (card, language, name)."""
+    if not oracle_ids:
+        return []
+    english = session.execute(select(Card.oracle_id, literal("en"), Card.name).where(Card.oracle_id.in_(oracle_ids))).all()
+    printed = session.execute(select(Printing.oracle_id, Printing.lang, Printing.printed_name).distinct().where(
+        Printing.oracle_id.in_(oracle_ids), Printing.printed_name.is_not(None))).all()
+    return [*english, *printed]
+
+
+def _closest_names(session: Session, read: str) -> list[tuple[str, str, str]]:
+    """The NAME_POOL English and printed names closest to the read text by trigrams, closest first."""
+    session.execute(text(f"SET LOCAL pg_trgm.similarity_threshold = {TRIGRAM_THRESHOLD}"))
+    english = session.execute(select(Card.oracle_id, literal("en"), Card.name).where(Card.name.op("%")(read))
+                              .order_by(func.similarity(Card.name, read).desc()).limit(NAME_POOL)).all()
+    printed = session.execute(select(Printing.oracle_id, Printing.lang, Printing.printed_name)
+                              .where(Printing.printed_name.op("%")(read))
+                              .order_by(func.similarity(Printing.printed_name, read).desc()).limit(NAME_POOL)).all()
+    return [*english, *printed]
+
+
+def _best(read: str, names: list[tuple[str, str, str]], prefer_lang: str | None = None) -> NameMatch | None:
+    """The name most like the read text; on a tie the language `prefer_lang`, else the first listed."""
+    best: NameMatch | None = None
+    for oracle_id, lang, name in names:
+        similarity = max(name_similarity(read, variant) for variant in {name, name.split(" // ")[0]})
+        better = best is None or similarity > best.similarity or (
+            similarity == best.similarity and lang == prefer_lang and best.lang != prefer_lang)
+        if better:
+            best = NameMatch(oracle_id, lang, similarity)
+    return best
+
+
+def match_name(session: Session, read: str, oracle_ids: Iterable[str]) -> NameMatch | None:
+    """
+    The card whose English name or printed name (a German one, say) the read text matches best:
+    among all names of the given cards (the image search's candidates) and the closest names in the
+    trigram index, so a card the image search missed is found too. The front face counts for
+    double-faced cards; on a tie the English name wins. None when no text was read. Sets the
+    trigram threshold for the rest of the transaction.
+    """
+    if not _letters(read):
+        return None
+    return _best(read, [*_names_of(session, list(oracle_ids)), *_closest_names(session, read)])
+
+
+class NameCheck:
+    """
+    Checks an image search's result against the card's name line read by OCR, where the image alone
+    is not enough:
+
+    - When the best card does not lead by `min_margin`, a read name matching a card by
+      `min_similarity` decides: a candidate of that name goes first and counts as certain, in the
+      printing of the language read; a card the image search missed goes first for review.
+    - When the image is certain but its printing has a twin in another language with the same
+      artwork, the read only picks the language among the best card's own names; the card stays.
+
+    Otherwise the result stays as it was. One check belongs to one scan session: it remembers its
+    CACHED_READS last reads, and reuses one only for a card image that looks the same (by a
+    thumbnail) and that the image search takes for the same card, so a card in view is read once,
+    not on every frame, and no read passes to another card or another user.
+    """
+
+    def __init__(self, reader: NameReader, min_margin: float, min_similarity: float):
+        self._reader = reader
+        self._min_margin = min_margin
+        self._min_similarity = min_similarity
+        self._reads: list[tuple[str, np.ndarray, str]] = []
+
+    def refine(self, session: Session, recognition: Recognition, image: np.ndarray) -> Recognition:
+        """The recognition, decided by the read name where that is needed and the name is clear."""
+        if not recognition.candidates:
+            return recognition
+        best = recognition.candidates[0]
+        if recognition.margin >= self._min_margin:
+            if not self._has_twin(session, best):
+                return recognition
+            match = _best(self._read(image, best.oracle_id), _names_of(session, [best.oracle_id]), prefer_lang=best.lang)
+            if match is None or match.similarity < self._min_similarity:
+                return recognition
+            return replace(recognition, candidates=[in_language(session, best, match.lang), *recognition.candidates[1:]])
+        match = match_name(session, self._read(image, best.oracle_id),
+                           [candidate.oracle_id for candidate in recognition.candidates])
+        if match is None or match.similarity < self._min_similarity:
+            return recognition
+        known = [candidate for candidate in recognition.candidates if candidate.oracle_id == match.oracle_id]
+        if known:
+            first = in_language(session, known[0], match.lang)
+            others = [candidate for candidate in recognition.candidates if candidate.oracle_id != match.oracle_id]
+            return replace(recognition, candidates=[first, *others], margin=self._min_margin)
+        found = candidate_of(session, match.oracle_id, match.lang)
+        if found is None:
+            return recognition
+        return replace(recognition, candidates=[found, *recognition.candidates][:len(recognition.candidates)], margin=0.0)
+
+    def _read(self, image: np.ndarray, seen_as: str) -> str:
+        """
+        The read name of the card image, taken from an earlier read of an image that looked the same
+        and was seen as the same card. Empty reads are not remembered, so a card in view while the
+        model was still loading is read once it is ready.
+        """
+        thumbnail = fingerprint(image)
+        for card, known, read in self._reads:
+            if card == seen_as and float(np.abs(known - thumbnail).mean()) < SAME_SLOT_DIFFERENCE:
+                return read
+        read = self._reader.read(image).text
+        if read:
+            self._reads = [(seen_as, thumbnail, read), *self._reads][:CACHED_READS]
+        return read
+
+    @staticmethod
+    def _has_twin(session: Session, best: Candidate) -> bool:
+        return session.scalar(select(exists().where(
+            Printing.oracle_id == best.oracle_id, Printing.set_code == best.set_code,
+            Printing.collector_number == best.collector_number, Printing.lang != best.lang))) or False
+
+
+def _as_candidate(printing: Printing, card: Card, similarity: float) -> Candidate:
+    return Candidate(oracle_id=card.oracle_id, name=card.name, similarity=similarity, printing_id=printing.scryfall_id,
+                     set_code=printing.set_code, collector_number=printing.collector_number,
+                     image_normal=printing.image_normal, type_line=card.type_line,
+                     printed_name=printing.printed_name, lang=printing.lang)
+
+
+def in_language(session: Session, candidate: Candidate, lang: str) -> Candidate:
+    """The candidate in its printing's twin of that language (same set and number), else as it is."""
+    if candidate.lang == lang:
+        return candidate
+    twin = session.scalar(select(Printing).where(
+        Printing.oracle_id == candidate.oracle_id, Printing.set_code == candidate.set_code,
+        Printing.collector_number == candidate.collector_number, Printing.lang == lang))
+    if twin is None:
+        return candidate
+    return _as_candidate(twin, session.get(Card, candidate.oracle_id), candidate.similarity)
+
+
+def candidate_of(session: Session, oracle_id: str, lang: str) -> Candidate | None:
+    """A card found by name alone, in its newest printing of that language (else its newest), with no image similarity."""
+    card = session.get(Card, oracle_id)
+    if card is None:
+        return None
+    printing = session.scalar(select(Printing).where(Printing.oracle_id == oracle_id)
+                              .order_by((Printing.lang != lang), Printing.released_at.desc().nulls_last()).limit(1))
+    return _as_candidate(printing, card, 0.0) if printing is not None else None

@@ -11,6 +11,7 @@ from sqlalchemy.exc import OperationalError
 from db.cards import Printing
 from db.engine import SessionFactory
 from recognition.detection import decode_image
+from recognition.ocr import NameCheck
 from recognition.scan import ScanEvent, SheetScan, fingerprint
 from recognition.search import Candidate, Recognition, recognise_free, recognise_images
 from recognition.sheet import find_sheet
@@ -20,7 +21,7 @@ from services.deck_scan import scan_into_deck
 from services.decks import DeckRejected, own_deck
 from services.sessions import resolve_session
 from web.auth import COOKIE
-from web.recognition import MAX_IMAGE_BYTES
+from web.recognition import MAX_IMAGE_BYTES, name_check
 from web.settings import settings
 
 router = APIRouter(tags=["scan"])
@@ -126,7 +127,7 @@ def _book(session, user_id: int, location_id: int | None, deck_id: int | None, b
             if source else None}
 
 
-def _recognise_slots(session, embedder, frame, scan: SheetScan) -> tuple[
+def _recognise_slots(session, embedder, frame, scan: SheetScan, names: NameCheck | None) -> tuple[
         str | None, list[Recognition], list[np.ndarray | None], list[np.ndarray | None], list[np.ndarray | None]]:
     """
     The recognition of every slot in view: on a scan sheet one per slot (empty slots and slots in
@@ -139,7 +140,7 @@ def _recognise_slots(session, embedder, frame, scan: SheetScan) -> tuple[
     if sheet is None:
         if scan.sheet_recent:
             return None, [], [], [], []
-        return None, [recognise_free(session, embedder, frame)], [None], [None], [None]
+        return None, [recognise_free(session, embedder, frame, names)], [None], [None], [None]
     name = sheet.template.name
     recognitions: list[Recognition | None] = []
     prints: list[np.ndarray | None] = []
@@ -163,14 +164,14 @@ def _recognise_slots(session, embedder, frame, scan: SheetScan) -> tuple[
             recognitions.append(None)
             prints.append(print_)
             searched.append((index, slot))
-    found = recognise_images(session, embedder, [(slot.image, slot.corners) for _, slot in searched])
+    found = recognise_images(session, embedder, [(slot.image, slot.corners) for _, slot in searched], names)
     for (index, _), recognition in zip(searched, found):
         recognitions[index] = recognition
     return name, recognitions, prints, current, moving
 
 
 def _scan_frame(user_id: int, location_id: int | None, deck_id: int | None, data: bytes, embedder,
-                scan: SheetScan, booking: Booking) -> dict:
+                scan: SheetScan, booking: Booking, names: NameCheck | None = None) -> dict:
     """
     Recognises one frame, feeds the per-slot trackers and, for each accepted card, books one copy:
     of its most similar printing when keeping printings or for a basic land, else without a
@@ -183,7 +184,7 @@ def _scan_frame(user_id: int, location_id: int | None, deck_id: int | None, data
     if frame is None:
         return {"type": "error", "detail": "recognition.unreadable"}
     try:
-        return _scan_recognised(user_id, location_id, deck_id, frame, embedder, scan, booking)
+        return _scan_recognised(user_id, location_id, deck_id, frame, embedder, scan, booking, names)
     except (CollectionRejected, DeckRejected) as rejected:
         return {"type": "error", "detail": str(rejected)}
     except OperationalError:
@@ -191,10 +192,10 @@ def _scan_frame(user_id: int, location_id: int | None, deck_id: int | None, data
 
 
 def _scan_recognised(user_id: int, location_id: int | None, deck_id: int | None, frame, embedder,
-                     scan: SheetScan, booking: Booking) -> dict:
+                     scan: SheetScan, booking: Booking, names: NameCheck | None) -> dict:
     """The body of `_scan_frame` in one transaction: a rejected add rolls back every add of the frame."""
     with SessionFactory.begin() as session:
-        template, recognitions, prints, current, moving = _recognise_slots(session, embedder, frame, scan)
+        template, recognitions, prints, current, moving = _recognise_slots(session, embedder, frame, scan, names)
         views, decisions = scan.observe(template, recognitions, prints, current, moving)
         added, reviews = [], []
         for decision in decisions:
@@ -268,6 +269,7 @@ async def scan(websocket: WebSocket) -> None:
                       from_stock=websocket.query_params.get("stock") != "add")
     scan_state = SheetScan(settings.recognition_min_margin)
     embedder = websocket.app.state.embedder
+    names = name_check(websocket.app.state)
     try:
         while True:
             message = await websocket.receive()
@@ -289,6 +291,6 @@ async def scan(websocket: WebSocket) -> None:
                 await websocket.send_json(await run_in_threadpool(_setup_frame, data))
             else:
                 await websocket.send_json(await run_in_threadpool(_scan_frame, user_id, location_id, deck_id, data,
-                                                                  embedder, scan_state, booking))
+                                                                  embedder, scan_state, booking, names))
     except WebSocketDisconnect:
         return

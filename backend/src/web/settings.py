@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     embedding_model: str = "Qdrant/Unicom-ViT-B-32"
     recognition_min_margin: float = 0.05
     card_languages: str = "en,de"
+    ocr_enabled: bool = True
+    ocr_min_similarity: float = 0.75
     analysis_targets: Path | None = None
 
     model_config = SettingsConfigDict(env_file=".env")

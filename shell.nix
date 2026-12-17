@@ -17,6 +17,7 @@ let
     opencv4
     numpy
     pillow
+    rapidocr
   ]);
 in
 pkgs.mkShell

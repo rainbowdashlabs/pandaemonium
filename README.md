@@ -25,6 +25,8 @@ Postgres database with the [pgvector](https://github.com/pgvector/pgvector) exte
 | `IMAGE_SYNC_HOURS` | `24` | How often printings without an image embedding are added to the recognition index; `0` switches it off |
 | `EMBEDDING_MODEL` | `Qdrant/Unicom-ViT-B-32` | fastembed image model of the recognition index; another model must also make 512-number vectors, and changing it rebuilds the index, during which scans find few cards |
 | `RECOGNITION_MIN_MARGIN` | `0.05` | How far the best card must lead the second for a scan to count as certain |
+| `OCR_ENABLED` | `true` | Read a card's name line (RapidOCR, on the CPU; its model, a few MB, is downloaded into `MODEL_DIR/rapidocr` once at start, and scanning works without OCR until it is ready) when the image alone is not enough: an uncertain match, or a printing with a twin in another language. A clearly read name decides the card and the printing's language |
+| `OCR_MIN_SIMILARITY` | `0.75` | How closely the read name must match a card name (ignoring case, spaces and punctuation) to decide |
 | `TEXT_SYNC_HOURS` | `24` | How often cards whose rules text is new or changed are added to the builder's text index; `0` switches it off |
 | `TEXT_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | fastembed text model the builder compares rules texts with; another model must make 384-number vectors |
 | `ANALYSIS_TARGETS` | built-in `config/analysis.toml` | Path to an own copy of the deck analysis targets |
@@ -84,7 +86,7 @@ moved there instead of adding a new one; undo puts it back.
 To measure recognition on your own photos, put them into a folder, each named after the card it
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
 `docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and
-what each `RECOGNITION_MIN_MARGIN` would trade off.
+what each `RECOGNITION_MIN_MARGIN` would trade off; `--ocr` reads the name line as the app does, and photos may be named after a card's German name too.
 
 ### Deck analysis
 
