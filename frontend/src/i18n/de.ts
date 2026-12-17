@@ -205,6 +205,8 @@ export default {
         keepPrinting: 'Druck merken',
         foil: 'Foil',
         foilOn: 'Bucht als Foil',
+        markFoil: 'Diese Karte als Foil markieren',
+        markPlain: 'Diese Karte nicht als Foil markieren',
         foilHint: 'An: gezählte und ausgewählte Karten werden als Foil gebucht.',
         keepPrintingHint: 'Aus: alle Drucke einer Karte landen in einer Zeile. Standardländer behalten immer ihren Druck.',
         idle: 'Die Kamera ist aus. Halte die Karte gut ausgeleuchtet in den gestrichelten Rahmen.',

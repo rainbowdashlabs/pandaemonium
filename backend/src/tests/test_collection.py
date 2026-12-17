@@ -101,6 +101,28 @@ class CollectionTest(DatabaseTestCase):
         self.assertEqual(200, self.alice.patch(f"/api/collection/{moved['id']}", json={"quantity": 0}).status_code)
         self.assertEqual(0, self.alice.get("/api/collection").json()["total_entries"])
 
+    def test_one_copy_turns_foil_and_back(self):
+        box = self.location(self.alice, "Box")
+        plain = self.add(self.alice, SOL_RING, quantity=3, location_id=box)
+        foil = self.alice.post(f"/api/collection/{plain['id']}/finish", json={"foil": True})
+        self.assertEqual(200, foil.status_code, foil.text)
+        self.assertEqual((True, 1, box), (foil.json()["foil"], foil.json()["quantity"], foil.json()["location_id"]))
+        again = self.alice.post(f"/api/collection/{plain['id']}/finish", json={"foil": True}).json()
+        self.assertEqual((foil.json()["id"], 2), (again["id"], again["quantity"]))
+        back = self.alice.post(f"/api/collection/{again['id']}/finish", json={"foil": False}).json()
+        self.assertEqual((plain["id"], 2), (back["id"], back["quantity"]))
+        same = self.alice.post(f"/api/collection/{plain['id']}/finish", json={"foil": False}).json()
+        self.assertEqual((plain["id"], 2), (same["id"], same["quantity"]))
+        entries = self.alice.get("/api/collection").json()["entries"]
+        self.assertEqual({(False, 2), (True, 1)}, {(entry["foil"], entry["quantity"]) for entry in entries})
+        self.assertEqual(404, self.bob.post(f"/api/collection/{plain['id']}/finish", json={"foil": True}).status_code)
+
+    def test_the_last_copy_turning_foil_leaves_no_empty_entry(self):
+        plain = self.add(self.alice, SOL_RING)
+        foil = self.alice.post(f"/api/collection/{plain['id']}/finish", json={"foil": True}).json()
+        entries = self.alice.get("/api/collection").json()["entries"]
+        self.assertEqual([(foil["id"], True, 1)], [(entry["id"], entry["foil"], entry["quantity"]) for entry in entries])
+
     def test_deleting_a_location_keeps_its_cards_without_location(self):
         box = self.location(self.alice, "Box")
         self.add(self.alice, SOL_RING, quantity=2, location_id=box)

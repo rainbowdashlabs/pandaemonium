@@ -107,6 +107,25 @@ def change_entry(session: Session, entry: CollectionEntry, quantity: int | None,
     return entry
 
 
+def refinish_copy(session: Session, entry: CollectionEntry, foil: bool) -> CollectionEntry:
+    """
+    Turns one copy of the entry into the other finish, as when a scanned card turns out to be foil:
+    the entry loses that copy (and goes once empty) and the copy joins the entry of the same card,
+    location and printing in that finish, or a new one. Returns the entry holding the copy now; the
+    entry itself when it is in that finish already.
+    """
+    if entry.foil == foil:
+        return entry
+    user_id, oracle_id, location_id, printing_id = entry.user_id, entry.oracle_id, entry.location_id, entry.printing_id
+    if entry.quantity <= 1:
+        session.delete(entry)
+    else:
+        entry.quantity -= 1
+        entry.updated_at = datetime.now(UTC)
+    session.flush()
+    return add_cards(session, user_id, oracle_id, 1, location_id, printing_id, foil)
+
+
 def merge_printings(session: Session, user_id: int, oracle_id: str, location_id: int | None) -> list[CollectionEntry]:
     """
     Merges all entries of a card at one location into one entry without a printing per finish
