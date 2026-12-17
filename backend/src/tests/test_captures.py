@@ -1,4 +1,7 @@
+import csv
+import io
 import tempfile
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -8,6 +11,7 @@ from sqlalchemy import select
 import main
 from db.captures import ScanCapture
 from db.engine import SessionFactory
+from services.capture_export import cell, file_name
 from services.card_data import sync_cards
 from tests.auth_client import make_user, signed_in
 from tests.database import DatabaseTestCase
@@ -159,3 +163,27 @@ class CaptureSafetyTest(CaptureCase):
         self.assertEqual(204, self.alice.post(f"/api/captures/{capture_id}/supersede").status_code)
         self.assertEqual(["superseded"], [capture.outcome for capture in self.captures()])
         self.assertEqual(409, self.alice.post(f"/api/captures/{capture_id}/supersede").status_code)
+
+
+class CaptureExportTest(CaptureCase):
+    def test_labelled_scans_are_exported_by_card_name_with_a_manifest(self):
+        self.scan()
+        with mock.patch.object(settings, "recognition_min_margin", 2.0):
+            reviews = [review for message in self.scan() for review in message["reviews"]]
+        self.alice.post(f"/api/captures/{reviews[0]['capture_id']}/dismiss")
+        with mock.patch.object(settings, "recognition_min_margin", 2.0):
+            self.scan()
+        response = self.alice.get("/api/captures/export")
+        self.assertEqual((200, "application/zip"), (response.status_code, response.headers["content-type"]))
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+        names = sorted(archive.namelist())
+        self.assertEqual(["Llanowar Elves.jpg", "scans.csv"], [name for name in names if not name.startswith("_unbekannt/")])
+        self.assertEqual(1, sum(1 for name in names if name.startswith("_unbekannt/")))
+        manifest = list(csv.DictReader(io.StringIO(archive.read("scans.csv").decode())))
+        self.assertEqual({"counted", "dismissed"}, {row["outcome"] for row in manifest})
+        self.assertEqual("m19", next(row for row in manifest if row["outcome"] == "counted")["set"])
+
+    def test_double_faced_and_odd_names_make_safe_file_names(self):
+        self.assertEqual("Delver of Secrets", file_name("Delver of Secrets // Insectile Aberration"))
+        self.assertEqual("Who What When", file_name("Who/What/When"))
+        self.assertEqual(["'=SUM(A1)", "Sol Ring", "", "'-1"], [cell(value) for value in ("=SUM(A1)", "Sol Ring", None, -1)])

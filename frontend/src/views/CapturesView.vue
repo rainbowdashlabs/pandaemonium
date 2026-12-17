@@ -79,6 +79,8 @@ onMounted(() => void load())
       <UFormField :label="t('captures.outcome')" class="w-52">
         <USelect v-model="outcome" :items="outcomeItems" class="w-full"/>
       </UFormField>
+      <UButton to="/api/captures/export" external download icon="i-lucide-download" color="neutral" variant="outline"
+               :label="t('captures.export')" :title="t('captures.exportHint')"/>
       <UFormField :label="t('captures.deleteBefore')">
         <div class="flex gap-2">
           <UInput v-model="before" type="date"/>

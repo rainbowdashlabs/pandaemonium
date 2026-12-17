@@ -122,6 +122,8 @@ export default {
         deleteOld: 'Löschen',
         deleted: '{count} Scans gelöscht.',
         none: 'Noch keine Scans.',
+        export: 'Als ZIP herunterladen',
+        exportHint: 'Bilder nach Karten benannt, dazu scans.csv mit Ergebnis und Sicherheit; passend für „evaluate-recognition“.',
         yourScan: 'Dein Scan dieser Karte',
         yourScans: 'Deine Scans ({count})',
     },

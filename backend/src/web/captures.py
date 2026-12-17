@@ -1,13 +1,17 @@
+import os
+import tempfile
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 from sqlalchemy import func, select
 
 from db.captures import ScanCapture
 from db.cards import Card, Printing
+from services.capture_export import write_export
 from services.captures import (OUTCOMES, CaptureRejected, delete_captures, label_capture, own_capture, supersede_capture,
                                used_bytes)
 from services.ids import as_uuid
@@ -83,6 +87,24 @@ def list_captures(
         .order_by(ScanCapture.captured_at.desc(), ScanCapture.id).limit(limit).offset(offset)).all()
     return CapturePage(total=total, used_bytes=used_bytes(settings.captures_dir, user.id) if offset == 0 else None,
                        captures=[capture_view(*row) for row in rows])
+
+
+@router.get("/captures/export")
+def export_captures(user: CurrentUser, session: DatabaseSession) -> FileResponse:
+    """
+    The user's labelled scans as a ZIP: images named after their card (dismissed ones under
+    `_unbekannt/`) and `scans.csv` with card, printing, outcome and confidence (see `write_export`).
+    The archive is built in a temporary file, removed after sending.
+    """
+    handle, name = tempfile.mkstemp(suffix=".zip")
+    try:
+        with os.fdopen(handle, "wb") as target:
+            write_export(session, settings.captures_dir, user.id, target)
+    except BaseException:
+        os.unlink(name)
+        raise
+    return FileResponse(name, media_type="application/zip", filename="pandaemonium-scans.zip",
+                        background=BackgroundTask(os.unlink, name))
 
 
 @router.get("/captures/{capture_id}/image")
