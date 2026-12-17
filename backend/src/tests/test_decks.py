@@ -73,6 +73,16 @@ class DecksTest(DatabaseTestCase):
         self.assertEqual("deck.board", self.put(deck["id"], SOL_RING, board="hand").json()["detail"])
         self.assertEqual(404, self.put(deck["id"], "nope").status_code)
 
+    def test_deck_cards_carry_their_printed_names_for_the_search(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
+        deck = self.deck()
+        self.put(deck["id"], LLANOWAR)
+        detail = self.put(deck["id"], SOL_RING).json()
+        names = {line["card"]["name"]: line["printed_names"] for line in detail["cards"]}
+        self.assertIn("Elfen von Llanowar", names["Llanowar Elves"])
+        self.assertEqual([], names["Sol Ring"])
+
     def test_deltas_add_up_and_remove_at_zero(self):
         deck = self.deck()
         for _ in range(3):

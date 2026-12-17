@@ -30,6 +30,7 @@ export interface DeckCard {
     board: Board
     quantity: number
     ownership: Ownership
+    printed_names?: string[]
 }
 
 export interface Issue {

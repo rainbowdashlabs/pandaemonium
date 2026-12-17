@@ -63,10 +63,13 @@ class OwnershipView(BaseModel):
 
 
 class DeckCardView(BaseModel):
+    """A card of the deck, with the printed names of its printings (a German one, say) for the deck's search."""
+
     card: CardSummary
     board: str
     quantity: int
     ownership: OwnershipView
+    printed_names: list[str] = []
 
 
 class IssueView(BaseModel):
@@ -130,11 +133,18 @@ def deck_detail(session, deck: Deck) -> DeckDetail:
     """Everything the deck page shows."""
     rows = deck_lines(session, deck)
     covered = ownership(session, deck, {card.oracle_id for _, card in rows})
+    printed: dict[str, list[str]] = {}
+    for oracle_id, name in session.execute(
+            select(Printing.oracle_id, Printing.printed_name).distinct()
+            .where(Printing.oracle_id.in_({card.oracle_id for _, card in rows}), Printing.printed_name.is_not(None))
+            .order_by(Printing.oracle_id, Printing.printed_name)):
+        printed.setdefault(oracle_id, []).append(name)
     cards = [DeckCardView(
         card=CardSummary.of(card), board=line.board, quantity=line.quantity,
         ownership=OwnershipView(status=covered[card.oracle_id].status, owned=covered[card.oracle_id].owned,
                                 other_decks=covered[card.oracle_id].other_decks,
                                 locations=covered[card.oracle_id].locations),
+        printed_names=printed.get(card.oracle_id, []),
     ) for line, card in rows]
     issues = [IssueView(code=issue.code, params=issue.params) for issue in check_deck(deck.format, rule_lines(rows))]
     return DeckDetail(id=deck.id, name=deck.name, format=deck.format, description=deck.description,

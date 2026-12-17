@@ -16,6 +16,7 @@ import DeckTogether from '../components/decks/DeckTogether.vue'
 import DeckBuilder from '../components/decks/DeckBuilder.vue'
 import DeckListModals from '../components/decks/DeckListModals.vue'
 import OwnershipBadge from '../components/decks/OwnershipBadge.vue'
+import {matchesSearch, searchWords} from '../components/decks/deckSearch'
 import {i18n, t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
 
@@ -42,10 +43,14 @@ const FORMAT_ITEMS = FORMATS.map((value): {label: string, value: string} => ({la
 const mechanicItems = computed(() => tags.value.filter(tag => tag.kind === 'mechanic')
     .map(tag => ({label: tagLabel(tag.name), value: tag.name})))
 
-const boards = computed(() => BOARDS.map(board => ({
-    board,
-    lines: deck.value?.cards.filter(line => line.board === board) ?? [],
-})).filter(section => section.lines.length))
+const search = ref('')
+const words = computed(() => searchWords(search.value))
+
+/** The boards holding cards, each with the lines the search finds (all without a search) and how many it holds in all. */
+const boards = computed(() => BOARDS.map(board => {
+    const all = deck.value?.cards.filter(line => line.board === board) ?? []
+    return {board, all, lines: words.value.length ? all.filter(line => matchesSearch(line, words.value)) : all}
+}).filter(section => section.all.length))
 
 const commanderIdentity = computed(() => {
     const commanders = deck.value?.cards.filter(line => line.board === 'commander') ?? []
@@ -219,11 +224,15 @@ onMounted(async () => {
 
       <p v-if="tab === 'cards' && !deck.cards.length" class="m-0 text-muted">{{ t('decks.noCards') }}</p>
 
+      <UInput v-if="tab === 'cards' && deck.cards.length" v-model="search" icon="i-lucide-search" class="w-full max-w-sm"
+              :placeholder="t('decks.searchPlaceholder')" :aria-label="t('decks.search')" @keydown.esc="search = ''"/>
+
       <section v-for="section in tab === 'cards' ? boards : []" :key="section.board" class="flex flex-col gap-2">
         <h2 class="eyebrow m-0">
-          {{ t(`boards.${section.board}`) }} ({{ section.lines.reduce((sum, line) => sum + line.quantity, 0) }})
+          {{ t(`boards.${section.board}`) }} ({{ section.all.reduce((sum, line) => sum + line.quantity, 0) }})
+          <span v-if="words.length" class="text-muted">{{ t('decks.searchHits', {count: section.lines.length}, section.lines.length) }}</span>
         </h2>
-        <ul class="m-0 flex list-none flex-col divide-y divide-default rounded-md border border-default p-0">
+        <ul v-if="section.lines.length" class="m-0 flex list-none flex-col divide-y divide-default rounded-md border border-default p-0">
           <li v-for="line in section.lines" :key="line.card.oracle_id" class="flex flex-wrap items-center gap-3 px-3 py-1.5">
             <button type="button" class="flex min-w-0 grow items-center gap-3 text-left" @click="selected = line.card.oracle_id">
               <img v-if="line.card.image_art_crop" :src="line.card.image_art_crop" alt="" loading="lazy"
