@@ -41,7 +41,7 @@ async function logout() {
     <SiteHeader v-if="!route.meta.bare" :name="t('app.name')" :subtitle="t('app.subtitle')">
       <template v-if="session.user.value" #nav>
         <RouterLink to="/" class="nav-link">{{ t('nav.home') }}</RouterLink>
-        <RouterLink to="/sammlung" class="nav-link">{{ t('nav.collection') }}</RouterLink>
+        <RouterLink to="/sammlung" class="nav-link" :class="{'router-link-exact-active': route.name === 'Captures'}">{{ t('nav.collection') }}</RouterLink>
         <RouterLink to="/scannen" class="nav-link" :class="{'router-link-exact-active': route.name === 'Templates'}">{{ t('nav.scan') }}</RouterLink>
         <RouterLink to="/decks" class="nav-link" :class="{'router-link-exact-active': route.name === 'Deck'}">{{ t('nav.decks') }}</RouterLink>
         <RouterLink to="/karten" class="nav-link">{{ t('nav.cards') }}</RouterLink>

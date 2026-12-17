@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {type Capture, captureImageUrl, fetchCaptures} from '../../api/captures'
 import {formatEuro} from '../../api/prices'
 import {ref, watch} from 'vue'
 import {type CardDetail, fetchCard} from '../../api/cards'
@@ -15,12 +16,17 @@ const FORMATS = ['commander', 'standard', 'pioneer', 'modern', 'legacy', 'vintag
 const card = ref<CardDetail | null>(null)
 const error = ref('')
 
+const scans = ref<Capture[]>([])
+
 watch(() => props.oracleId, async id => {
     card.value = null
+    scans.value = []
     error.value = ''
     if (!id) return
     try {
-        card.value = await fetchCard(id)
+        const [found, kept] = await Promise.all([fetchCard(id), fetchCaptures({oracle_id: id, limit: 12}).catch(() => null)])
+        card.value = found
+        scans.value = kept?.captures ?? []
     } catch (failure) {
         error.value = errorMessage(failure)
     }
@@ -54,6 +60,14 @@ function tagLabel(tag: string): string {
             <UBadge v-for="format in FORMATS" :key="format" variant="subtle"
                     :color="card.legalities[format] === 'legal' ? 'success' : card.legalities[format] === 'restricted' ? 'warning' : 'neutral'"
                     :label="`${t(`formats.${format}`)}: ${t(`legality.${card.legalities[format] ?? 'not_legal'}`)}`"/>
+          </div>
+          <div v-if="scans.length" class="flex flex-col gap-1">
+            <h3 class="eyebrow m-0">{{ t('captures.yourScans', {count: scans.length}) }}</h3>
+            <div class="flex gap-2 overflow-x-auto">
+              <img v-for="scan in scans" :key="scan.id" :src="captureImageUrl(scan.id)" loading="lazy"
+                   :alt="t('captures.yourScan')" :title="new Date(scan.captured_at).toLocaleString('de-DE')"
+                   class="h-28 shrink-0 rounded-sm"/>
+            </div>
           </div>
           <div v-if="card.printings.length" class="flex flex-col gap-1">
             <h3 class="eyebrow m-0">{{ t('cards.printings', {count: card.printings.length}, card.printings.length) }}</h3>

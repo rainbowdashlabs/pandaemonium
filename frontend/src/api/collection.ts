@@ -21,6 +21,7 @@ export interface Entry {
     lang: string | null
     printed_name: string | null
     price_eur: number | null
+    capture_id: string | null
     updated_at: string
 }
 

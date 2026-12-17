@@ -5,6 +5,7 @@ import {
     canMergePrintings, changeEntry, type Entry, fetchCollection, fetchLocations, type Location, mergePrintings, removeEntry,
 } from '../api/collection'
 import {formatEuro} from '../api/prices'
+import {captureImageUrl} from '../api/captures'
 import CardDetailModal from '../components/cards/CardDetailModal.vue'
 import ColorIdentityPicker from '../components/cards/ColorIdentityPicker.vue'
 import AddCardModal from '../components/collection/AddCardModal.vue'
@@ -178,6 +179,7 @@ onMounted(async () => {
                  @click="importing = true"/>
         <UButton icon="i-lucide-archive" color="neutral" variant="outline" :label="t('locations.title')"
                  @click="managing = true"/>
+        <UButton to="/sammlung/scans" icon="i-lucide-images" color="neutral" variant="outline" :label="t('captures.title')"/>
       </div>
     </div>
 
@@ -207,7 +209,9 @@ onMounted(async () => {
     <ul v-else class="m-0 flex list-none flex-col divide-y divide-default rounded-md border border-default p-0">
       <li v-for="entry in entries" :key="entry.id" class="flex flex-wrap items-center gap-3 px-3 py-2">
         <button type="button" class="flex min-w-0 grow items-center gap-3 text-left" @click="selected = entry.card.oracle_id">
-          <img v-if="entry.card.image_art_crop" :src="entry.card.image_art_crop" alt="" loading="lazy"
+          <img v-if="entry.capture_id" :src="captureImageUrl(entry.capture_id)" :alt="t('captures.yourScan')" loading="lazy"
+               class="h-14 w-10 shrink-0 rounded-sm object-cover"/>
+          <img v-else-if="entry.card.image_art_crop" :src="entry.card.image_art_crop" alt="" loading="lazy"
                class="h-10 w-14 shrink-0 rounded-sm object-cover"/>
           <span class="flex min-w-0 flex-col">
             <span class="truncate font-medium">

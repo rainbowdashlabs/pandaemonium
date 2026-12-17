@@ -39,7 +39,7 @@ class CaptureView(BaseModel):
 
 class CapturePage(BaseModel):
     total: int
-    used_bytes: int
+    used_bytes: int | None
     captures: list[CaptureView]
 
 
@@ -64,7 +64,10 @@ def list_captures(
         limit: Annotated[int, Query(ge=1, le=200)] = 60,
         offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
 ) -> CapturePage:
-    """The user's kept scans, newest first, optionally of one card or one outcome, with the space their images take."""
+    """
+    The user's kept scans, newest first, optionally of one card or one outcome; the first page also
+    gives the space their images take (it is counted from the files, so only once per listing).
+    """
     conditions = [ScanCapture.user_id == user.id]
     if oracle_id:
         conditions.append(ScanCapture.oracle_id == (as_uuid(oracle_id) or "00000000-0000-0000-0000-000000000000"))
@@ -78,7 +81,7 @@ def list_captures(
         .outerjoin(Card, Card.oracle_id == ScanCapture.oracle_id)
         .outerjoin(Printing, Printing.scryfall_id == ScanCapture.printing_id)
         .order_by(ScanCapture.captured_at.desc(), ScanCapture.id).limit(limit).offset(offset)).all()
-    return CapturePage(total=total, used_bytes=used_bytes(settings.captures_dir, user.id),
+    return CapturePage(total=total, used_bytes=used_bytes(settings.captures_dir, user.id) if offset == 0 else None,
                        captures=[capture_view(*row) for row in rows])
 
 

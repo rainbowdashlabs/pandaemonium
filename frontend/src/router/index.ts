@@ -8,6 +8,8 @@ const routes: RouteRecordRaw[] = [
         meta: {titleKey: 'login.title', public: true}},
     {path: '/sammlung', name: 'Collection', component: () => import('../views/CollectionView.vue'),
         meta: {titleKey: 'collection.title'}},
+    {path: '/sammlung/scans', name: 'Captures', component: () => import('../views/CapturesView.vue'),
+        meta: {titleKey: 'captures.title'}},
     {path: '/scannen', name: 'Scan', component: () => import('../views/ScanView.vue'),
         meta: {titleKey: 'scan.title'}},
     {path: '/decks', name: 'Decks', component: () => import('../views/DecksView.vue'), meta: {titleKey: 'decks.title'}},
