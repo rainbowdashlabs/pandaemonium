@@ -50,6 +50,29 @@ class ScanTrackerTest(unittest.TestCase):
         self.assertEqual(ScanEvent.REVIEW, outcome.event)
         self.assertEqual(["a", "other"], [candidate.oracle_id for candidate in outcome.candidates])
 
+    def test_a_review_offers_every_card_that_led_a_frame_since_the_card_came(self):
+        tracker = ScanTracker(min_margin=0.05)
+        frames = [seen("right", margin=0.01), seen("wrong", margin=0.01), seen("right", margin=0.01),
+                  seen("third", margin=0.01)] + [seen("wrong", margin=0.01)] * 3
+        outcome = [tracker.observe(frame) for frame in frames][-1]
+        self.assertEqual(ScanEvent.REVIEW, outcome.event)
+        self.assertEqual(["wrong", "other", "right", "third"], [candidate.oracle_id for candidate in outcome.candidates])
+
+    def test_the_card_counted_before_is_no_guess_for_the_next(self):
+        tracker = ScanTracker(min_margin=0.05)
+        for frame in [seen("a")] * 8:
+            tracker.observe(frame)
+        tracker.release()
+        outcome = [tracker.observe(seen("b", margin=0.01)) for _ in range(3)][-1]
+        self.assertEqual(ScanEvent.REVIEW, outcome.event)
+        self.assertNotIn("a", [candidate.oracle_id for candidate in outcome.candidates])
+
+    def test_the_guesses_start_afresh_once_the_card_is_gone(self):
+        tracker = ScanTracker(min_margin=0.05)
+        frames = [seen("old", margin=0.01)] + [seen(None)] * 2 + [seen("new", margin=0.01)] * 3
+        outcome = [tracker.observe(frame) for frame in frames][-1]
+        self.assertEqual(["new", "other"], [candidate.oracle_id for candidate in outcome.candidates])
+
     def test_one_certain_frame_in_the_streak_is_enough(self):
         tracker = ScanTracker(min_margin=0.05)
         frames = [seen("a", margin=0.01), seen("a", margin=0.08), seen("a", margin=0.01)]
