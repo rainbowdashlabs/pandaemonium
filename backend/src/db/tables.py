@@ -3,4 +3,5 @@ import db.captures
 import db.cards
 import db.collection
 import db.decks
+import db.pairings
 import db.users

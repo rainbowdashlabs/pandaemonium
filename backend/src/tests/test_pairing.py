@@ -9,6 +9,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import main
 from db.engine import SessionFactory
+from db.pairings import StoredPairing
 from db.users import AppUser
 from services.card_data import sync_cards
 from tests.auth_client import app_client, make_user, signed_in
@@ -30,7 +31,7 @@ class PairingCase(DatabaseTestCase):
             sync_cards(SessionFactory, FakeScryfall().client(), Path(directory))
         main.app.state.embedder = FakeEmbedder()
         index_fixture_printings(main.app.state.embedder)
-        PAIRINGS.end_all()
+        PAIRINGS.forget()
         make_user("alice")
         make_user("bob")
         self.alice = signed_in("alice")
@@ -206,6 +207,82 @@ class PhoneGoodbyeTest(PairingCase):
             with self.assertRaises(WebSocketDisconnect):
                 phone.receive_json()
         self.assertIsNone(PAIRINGS.find(token))
+        phone_client.close()
+
+
+class RestartTest(PairingCase):
+    """Pairings are stored, so a restart of the server (memory forgotten) keeps them going."""
+
+    def wait_until_left(self, token: str) -> None:
+        for _ in range(100):
+            pairing = PAIRINGS.find(token)
+            if pairing is not None and pairing.phone_left_at is not None:
+                return
+            time.sleep(0.01)
+
+    def test_a_pairing_comes_back_after_a_restart_with_its_target_and_settings(self):
+        box = self.alice.post("/api/locations", json={"name": "Box"}).json()["id"]
+        token = self.pair()
+        phone_client = app_client()
+        with self.alice.websocket_connect(f"/api/scan/watch?pairing={token}", headers=ORIGIN) as watch:
+            watch.receive_json()
+            watch.send_text(f'{{"target": {{"location": {box}, "deck": null}}}}')
+            watch.send_text('{"foil": "yes"}')
+            with phone_client.websocket_connect(f"/api/scan/phone?pairing={token}", headers=ORIGIN) as phone:
+                phone.receive_json()
+                watch.receive_json()
+        self.wait_until_left(token)
+        PAIRINGS.forget()
+        current = self.alice.get("/api/scan/pairings/current").json()
+        self.assertEqual((token, False), (current["token"], current["phone_connected"]))
+        restored = PAIRINGS.find(token)
+        self.assertEqual((box, None, True), (restored.location_id, restored.deck_id, restored.booking.foil))
+        with phone_client.websocket_connect(f"/api/scan/phone?pairing={token}", headers=ORIGIN) as phone:
+            self.assertEqual("paired", phone.receive_json()["type"])
+            phone.send_bytes(self.elves)
+            self.assertEqual("frame", phone.receive_json()["type"])
+        phone_client.close()
+
+    def test_a_phone_connected_when_the_server_stopped_counts_as_gone_since_the_restart(self):
+        token = self.pair()
+        pairing = PAIRINGS.find(token)
+        pairing.phone_seen = True
+        PAIRINGS.save(pairing)
+        PAIRINGS.forget()
+        restored = PAIRINGS.find(token)
+        self.assertIsNotNone(restored.phone_left_at)
+        self.assertFalse(restored.phone_connected)
+        with SessionFactory() as session:
+            self.assertEqual(restored.phone_left_at, session.get(StoredPairing, token).phone_left_at)
+
+    def test_ended_and_expired_pairings_do_not_come_back(self):
+        ended = self.pair()
+        self.assertEqual(204, self.alice.delete(f"/api/scan/pairings/{ended}").status_code)
+        unused = self.pair()
+        PAIRINGS.forget()
+        with SessionFactory.begin() as session:
+            session.execute(update(StoredPairing).where(StoredPairing.token == unused)
+                            .values(expires_at=datetime.now(UTC) - timedelta(minutes=1)))
+        self.assertIsNone(PAIRINGS.find(ended))
+        self.assertIsNone(PAIRINGS.find(unused))
+        with SessionFactory() as session:
+            self.assertEqual(0, session.query(StoredPairing).count())
+        self.assertEqual(404, self.alice.get("/api/scan/pairings/current").status_code)
+
+    def test_signing_out_after_a_restart_still_stops_the_phone(self):
+        token = self.pair()
+        phone_client = app_client()
+        with self.alice.websocket_connect(f"/api/scan/watch?pairing={token}", headers=ORIGIN) as watch:
+            watch.receive_json()
+            with phone_client.websocket_connect(f"/api/scan/phone?pairing={token}", headers=ORIGIN) as phone:
+                phone.receive_json()
+        self.wait_until_left(token)
+        PAIRINGS.forget()
+        self.alice.post("/api/auth/logout")
+        with phone_client.websocket_connect(f"/api/scan/phone?pairing={token}", headers=ORIGIN) as phone:
+            phone.receive_json()
+            phone.send_bytes(self.elves)
+            self.assertEqual({"type": "closed"}, phone.receive_json())
         phone_client.close()
 
 
