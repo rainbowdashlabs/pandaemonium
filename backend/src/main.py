@@ -75,7 +75,7 @@ async def lifespan(application: FastAPI):
     scryfall = Scryfall(client)
     embedder = FastEmbedder(settings.embedding_model, settings.model_dir, EMBEDDING_DIMENSIONS)
     application.state.embedder = embedder
-    application.state.name_reader = NameReader() if settings.ocr_enabled else None
+    application.state.name_reader = NameReader(settings.model_dir / "rapidocr") if settings.ocr_enabled else None
     text_embedder = FastTextEmbedder(settings.text_embedding_model, settings.model_dir, TEXT_EMBEDDING_DIMENSIONS)
     application.state.text_embedder = text_embedder
     threading.Thread(target=_load_model, args=(embedder,), name="model-load", daemon=True).start()

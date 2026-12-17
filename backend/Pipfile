@@ -18,7 +18,7 @@ fastembed = "*"
 opencv-python-headless = "*"
 numpy = "*"
 pillow = "*"
-rapidocr-onnxruntime = "*"
+rapidocr = ">=3"
 
 [dev-packages]
 

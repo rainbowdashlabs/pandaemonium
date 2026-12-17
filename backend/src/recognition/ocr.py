@@ -1,6 +1,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
+from pathlib import Path
 from threading import Lock
 
 import cv2
@@ -48,31 +49,35 @@ def name_line(card: np.ndarray) -> np.ndarray:
 
 class NameReader:
     """
-    Reads the name line of a card with RapidOCR's text recogniser alone (no text detection, the
-    line is cut out already), on the CPU through onnxruntime. The models ship with the package; the
-    reader loads them on first use and reads one line at a time, so it is safe to share between threads.
+    Reads the name line of a card with the text recogniser of RapidOCR 3 alone (no text detection,
+    the line is cut out already), on the CPU through onnxruntime. The recognition model is loaded
+    into `model_dir` on first use, like the embedding models; the reader reads one line at a time,
+    so it is safe to share between threads.
     """
 
-    def __init__(self):
+    def __init__(self, model_dir: Path):
+        self._model_dir = model_dir
         self._engine = None
         self._lock = Lock()
 
     def _loaded(self):
         with self._lock:
             if self._engine is None:
-                from rapidocr_onnxruntime import RapidOCR
-                self._engine = RapidOCR()
+                from rapidocr import RapidOCR
+                self._model_dir.mkdir(parents=True, exist_ok=True)
+                self._engine = RapidOCR(params={"Global.use_det": False, "Global.use_cls": False,
+                                                "Global.model_root_dir": str(self._model_dir)})
             return self._engine
 
     def read(self, card: np.ndarray) -> ReadName:
         """The name on a straightened card image; empty text with confidence 0 when nothing could be read."""
         engine = self._loaded()
         with self._lock:
-            result, _ = engine(name_line(card), use_det=False, use_cls=False, use_rec=True)
-        if not result:
+            output = engine(name_line(card), use_det=False, use_cls=False, use_rec=True)
+        texts, scores = getattr(output, "txts", None), getattr(output, "scores", None)
+        if not texts:
             return ReadName("", 0.0)
-        text, confidence = result[0]
-        return ReadName(" ".join(str(text).split()), float(confidence))
+        return ReadName(" ".join(str(texts[0]).split()), float(scores[0]))
 
 
 @dataclass(frozen=True)

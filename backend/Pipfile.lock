@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "0b564cdcca912623990f2932ae9dd39e6b70512cfc4d12846ad2efa5291c8ca4"
+            "sha256": "7057b68d96ed359024dfc9f7b57aadec25acc37d8fe822a8d7f84cfd6b166afa"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -412,6 +412,14 @@
             ],
             "markers": "python_version >= '3.10'",
             "version": "==8.5.1"
+        },
+        "colorlog": {
+            "hashes": [
+                "sha256:2a7924c1dadf18b22a0eb8b06d1c7b01d5341707ec1641eb6fcc4fde0c3e8e5f",
+                "sha256:30d392604e9110045a2c2aeefc27d7a017abbab63f3a8aee594eac0801df784e"
+            ],
+            "markers": "python_version >= '3.6'",
+            "version": "==6.12.0"
         },
         "detect-installer": {
             "hashes": [
@@ -1434,6 +1442,14 @@
             "markers": "python_version >= '3.12'",
             "version": "==2.5.5"
         },
+        "omegaconf": {
+            "hashes": [
+                "sha256:7e219a70bea371da250285b9c01c7db027bc421722799c2cc4ff14bc4a2a753b",
+                "sha256:f141a664c777582405e3cc6e0545ecc79429e79f844995b1a6e71c35946a025c"
+            ],
+            "markers": "python_version >= '3.10'",
+            "version": "==2.4.0"
+        },
         "onnxruntime": {
             "hashes": [
                 "sha256:02ea12a28c069ea8510093d95a7f6ff8126bfd9fc5c0d3381c03b80fb2b424ba",
@@ -1463,22 +1479,6 @@
             ],
             "markers": "python_version >= '3.11'",
             "version": "==1.32.0"
-        },
-        "opencv-python": {
-            "hashes": [
-                "sha256:0b62fb3c71086ea96369e0f47e3b11949345b2f301b88dff97c92c5118176d7b",
-                "sha256:1c6714e81ddae43726cfd438eb8ae025585f35852e71e9e474620c2eafed71be",
-                "sha256:3d4a901a458e9503c92610f237850cfc970c66b3f1cc94f45f2942715280ebab",
-                "sha256:4764e8da33b82ccacaf1e6601224d3d1570e97fbdb8343834415260bd5afcbd4",
-                "sha256:54e3be8acbda657c51227379a657a706a4e88032ce4a070728a8d6531e7c9ffc",
-                "sha256:63ad2b9e34c8ee4acde30fd93a162bc91f53480273f595667fedb5bb65ce6069",
-                "sha256:6438ef9bfbd15b9ff6474115d836932d24fba80f693f6b1b53b8e0a7a4b387a6",
-                "sha256:a36fc15cb1ccf31dc2883ff9f13b214340267ff1ff4c51f198ea3d6a4a6cbdbb",
-                "sha256:ab505983b1c1e21e89b5c43bf59cccc805b8aa7981f4385a17812efa63ceccb9",
-                "sha256:c752bbfd6f5e343e039dcedcdbc3832b4f75f0c4f7d1c084e446b911ad97f44a"
-            ],
-            "markers": "python_version >= '3.6'",
-            "version": "==5.1.0.95"
         },
         "opencv-python-headless": {
             "hashes": [
@@ -2159,12 +2159,13 @@
             "markers": "python_version >= '3.10'",
             "version": "==6.0.5"
         },
-        "rapidocr-onnxruntime": {
+        "rapidocr": {
             "hashes": [
-                "sha256:c707d3a6eb72d13119afe9602d3cc36d8b2a4a4d74e9575cf1b0e67ed6a27819"
+                "sha256:2ee479ab844a802aaffb22b8dd3ae05b5a5f73094578cfdd533c16bf8431a31d"
             ],
             "index": "pypi",
-            "version": "==1.2.3"
+            "markers": "python_version >= '3.8' and python_version < '4'",
+            "version": "==3.10.1"
         },
         "requests": {
             "hashes": [

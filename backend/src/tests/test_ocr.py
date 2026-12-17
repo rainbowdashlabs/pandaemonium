@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 from difflib import SequenceMatcher
 
 import cv2
@@ -10,7 +12,7 @@ from recognition.templates import GRID, SINGLE
 from tests.recognition_fixtures import named_card
 from tests.sheet_fixtures import photograph, render_sheet
 
-READER = NameReader()
+READER = NameReader(Path(tempfile.gettempdir()) / "pandaemonium-test-models" / "rapidocr")
 
 
 def read_through_camera(name: str, template, size: tuple[int, int], blur: int = 0) -> str:
