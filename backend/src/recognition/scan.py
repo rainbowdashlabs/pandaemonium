@@ -21,6 +21,9 @@ class ScanOutcome:
     candidates: list[Candidate]
 
 
+REVIEW_CANDIDATES = 6
+
+
 class ScanTracker:
     """
     Turns a stream of recognitions into decisions. A card counts once the same best card shows in
@@ -37,6 +40,12 @@ class ScanTracker:
     was searched), when the best card leads clearly; an empty table yields close, uncertain guesses.
     A counted card stays counted while it is the top guess, however unclear the frame, so a blurred
     moment while it is still held does not count it twice.
+
+    A card to review offers the candidates of the deciding frame and, after them, every other card
+    that was the top guess in a frame since the card came (the card counted before it is left out,
+    however long it still lay there), most often first (up to
+    REVIEW_CANDIDATES), so a card that some frames recognised, by its picture or its name line,
+    is there to pick even when an uncertain neighbour won the streak.
     """
 
     def __init__(self, min_margin: float, stable_frames: int = 3, gone_frames: int = 2):
@@ -49,6 +58,7 @@ class ScanTracker:
         self._certain_streak = 0
         self._counted: str | None = None
         self._absent = 0
+        self._tops: dict[str, list] = {}
 
     @property
     def counted(self) -> str | None:
@@ -59,6 +69,7 @@ class ScanTracker:
         """Treats the counted card as gone, so the next card counts even if it is the same card."""
         self._counted = None
         self._absent = 0
+        self._tops = {}
 
     def observe(self, recognition: Recognition) -> ScanOutcome:
         """Takes the recognition of the next frame and returns what, if anything, it decides."""
@@ -69,9 +80,13 @@ class ScanTracker:
             self._absent = 0 if top is not None and top == self._counted else self._absent + 1
             if self._absent >= self._gone_frames:
                 self._counted = None
+                self._tops = {}
             self._reset_streak()
             return ScanOutcome(ScanEvent.NONE, [])
         self._absent = 0
+        if best != self._counted:
+            seen = self._tops.setdefault(best, [0, recognition.candidates[0]])
+            seen[0] += 1
         if best == self._streak_card:
             self._streak += 1
         else:
@@ -82,8 +97,17 @@ class ScanTracker:
             return ScanOutcome(ScanEvent.NONE, recognition.candidates)
         self._counted = best
         event = ScanEvent.ACCEPTED if self._streak_certain else ScanEvent.REVIEW
+        candidates = recognition.candidates if event == ScanEvent.ACCEPTED else self._offered(recognition.candidates)
         self._reset_streak()
-        return ScanOutcome(event, recognition.candidates)
+        self._tops = {}
+        return ScanOutcome(event, candidates)
+
+    def _offered(self, candidates: list[Candidate]) -> list[Candidate]:
+        """The deciding frame's candidates, then the other top guesses since the card came, most often first."""
+        shown = {candidate.oracle_id for candidate in candidates}
+        others = sorted((entry for oracle_id, entry in self._tops.items() if oracle_id not in shown),
+                        key=lambda entry: -entry[0])
+        return [*candidates, *(candidate for _, candidate in others)][:REVIEW_CANDIDATES]
 
     def _may_count(self, best: str) -> bool:
         if self._counted is None:
