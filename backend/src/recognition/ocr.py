@@ -1,4 +1,5 @@
 import logging
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,12 @@ NAME_BOTTOM = 0.11
 NAME_LEFT = 0.05
 NAME_RIGHT = 0.78
 LINE_HEIGHT = 48
+NAME_SEARCH_BOTTOM = 0.2
+NAME_SEARCH_LEFT = 0.4
+NAME_MIN_WIDTH = 0.1
+NAME_RIGHT_END = 0.8
+NAME_DETECT_SIDE = 400
+NAME_PART_MIN = 6
 RETRY_MINUTES = 10
 TRIGRAM_THRESHOLD = 0.3
 NAME_POOL = 50
@@ -54,14 +61,16 @@ def name_line(card: np.ndarray) -> np.ndarray:
 
 class NameReader:
     """
-    Reads the name line of a card with the English text recogniser of RapidOCR 3 alone (no text
-    detection, the line is cut out already), on the CPU through onnxruntime. The model is
-    downloaded into `model_dir` once (this needs network) and loaded in the background: `start`
-    begins that, and until the model is ready, or when loading failed, `read` reads nothing, so a
-    scan goes on without OCR instead of waiting or failing. A failed load is logged and tried again
-    after RETRY_MINUTES on the next read. One line is read at a time, so the reader is safe to share
-    between threads. The English model failed least on photographed name lines, German ones
-    included; it reads umlauts as plain letters, which the fuzzy name match absorbs.
+    Reads the name line of a card with RapidOCR 3 on the CPU through onnxruntime: its text detector
+    looks for the lines in the top NAME_SEARCH_BOTTOM of the card (scaled so its short side is
+    NAME_DETECT_SIDE pixels, which reads best for its time), and the top line starting in the
+    left NAME_SEARCH_LEFT is read with the Latin recogniser (umlauts, accents), so a crop that is a
+    little off still finds the name. Where the detector finds no such line, the fixed name line
+    (`name_line`) is read instead. The models are downloaded into `model_dir` once (this needs
+    network) and loaded in the background: `start` begins that, and until they are ready, or when
+    loading failed, `read` reads nothing, so a scan goes on without OCR instead of waiting or
+    failing. A failed load is logged and tried again after RETRY_MINUTES on the next read. One card
+    is read at a time, so the reader is safe to share between threads.
     """
 
     def __init__(self, model_dir: Path):
@@ -84,10 +93,12 @@ class NameReader:
         """Loads the model now; returns whether the reader is ready."""
         try:
             from rapidocr import RapidOCR
-            from rapidocr.utils.typings import LangRec
+            from rapidocr.utils.typings import LangDet, LangRec, OCRVersion
             self._model_dir.mkdir(parents=True, exist_ok=True)
-            engine = RapidOCR(params={"Global.use_det": False, "Global.use_cls": False,
-                                      "Global.model_root_dir": str(self._model_dir), "Rec.lang_type": LangRec.EN})
+            engine = RapidOCR(params={"Global.use_cls": False, "Global.model_root_dir": str(self._model_dir),
+                                      "Det.lang_type": LangDet.EN, "Det.ocr_version": OCRVersion.PPOCRV4,
+                                      "Det.limit_type": "min", "Det.limit_side_len": NAME_DETECT_SIDE,
+                                      "Rec.lang_type": LangRec.LATIN, "Rec.ocr_version": OCRVersion.PPOCRV5})
         except Exception:
             logger.exception("Loading the OCR model into %s failed", self._model_dir)
             with self._lock:
@@ -104,6 +115,9 @@ class NameReader:
             return ReadName("", 0.0)
         try:
             with self._lock:
+                found = self._top_line(card)
+                if found.text:
+                    return found
                 output = self._engine(name_line(card), use_det=False, use_cls=False, use_rec=True)
         except Exception:
             logger.exception("Reading a name line failed")
@@ -112,6 +126,35 @@ class NameReader:
         if not texts:
             return ReadName("", 0.0)
         return ReadName(" ".join(str(texts[0]).split()), float(scores[0]))
+
+    def _top_line(self, card: np.ndarray) -> ReadName:
+        """
+        The name as the detector finds it in the card's head: the top text box that starts in the
+        left NAME_SEARCH_LEFT and is wide enough for a name, joined left to right with the boxes
+        beside it on the same line (a name split in words), up to NAME_RIGHT_END, where the mana
+        cost begins. Boxes without a letter or digit (specks, dots) and boxes starting inside the
+        one before (the same word found twice) are left out. Its confidence is
+        the lowest of the joined boxes.
+        """
+        head = card[:int(card.shape[0] * NAME_SEARCH_BOTTOM)]
+        output = self._engine(head, use_det=True, use_cls=False, use_rec=True)
+        boxes, texts, scores = getattr(output, "boxes", None), getattr(output, "txts", None), getattr(output, "scores", None)
+        if boxes is None or not texts:
+            return ReadName("", 0.0)
+        width = head.shape[1]
+        found = [(float(box[:, 0].min()), float(box[:, 0].max()), float(box[:, 1].min()), float(box[:, 1].max()),
+                  str(text), float(score)) for box, text, score in zip(boxes, texts, scores) if _letters(str(text))]
+        starts = [box for box in found if box[0] < width * NAME_SEARCH_LEFT and box[1] - box[0] > width * NAME_MIN_WIDTH]
+        if not starts:
+            return ReadName("", 0.0)
+        top, bottom = min(starts, key=lambda box: box[2])[2:4]
+        line = []
+        for box in sorted(box for box in found if top <= (box[2] + box[3]) / 2 <= bottom and box[0] < width * NAME_RIGHT_END):
+            if line and box[0] < (line[-1][0] + line[-1][1]) / 2:
+                continue
+            line.append(box)
+        text = " ".join(" ".join(box[4] for box in line).split())
+        return ReadName(text, min(box[5] for box in line))
 
 
 @dataclass(frozen=True)
@@ -124,11 +167,13 @@ class NameMatch:
 
 
 def _letters(text: str) -> str:
-    return "".join(character for character in text.casefold() if character.isalnum())
+    """The letters and digits of a text in lower case, with umlauts and accents folded (ä = a, ß = ss)."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold().replace("ß", "ss"))
+    return "".join(character for character in decomposed if character.isalnum() and not unicodedata.combining(character))
 
 
 def name_similarity(read: str, name: str) -> float:
-    """How alike a read text and a name are, ignoring case, spaces and punctuation, which OCR often gets wrong."""
+    """How alike a read text and a name are, ignoring case, spaces, punctuation and umlauts, which OCR often gets wrong."""
     first, second = _letters(read), _letters(name)
     if not first or not second:
         return 0.0
@@ -173,6 +218,21 @@ def best_name(read: str, names: list[tuple[str, str, str]], prefer_lang: str | N
     return best
 
 
+def containing_name(read: str, names: list[tuple[str, str, str]]) -> NameMatch | None:
+    """
+    The first of the names that begins or ends with the read text (its letters, at least
+    NAME_PART_MIN of them), as a name line cut off at one end reads; front faces count. None if none does.
+    """
+    letters = _letters(read)
+    if len(letters) < NAME_PART_MIN:
+        return None
+    for oracle_id, lang, name in names:
+        variants = [_letters(variant) for variant in {name, name.split(" // ")[0]}]
+        if any(variant.startswith(letters) or variant.endswith(letters) for variant in variants):
+            return NameMatch(oracle_id, lang, name_similarity(read, name))
+    return None
+
+
 def match_name(session: Session, read: str, oracle_ids: Iterable[str]) -> NameMatch | None:
     """
     The card whose English name or printed name (a German one, say) the read text matches best:
@@ -198,7 +258,9 @@ class NameCheck:
       artwork (as nearly every printing has once German is imported; without a twin a certain
       image is not read at all), the name line is read too: a name matching a card by `strong_similarity` (a clearly
       read title is very likely right) decides the card as above, even against the image; a weaker
-      read only picks the language among the best card's own names.
+      read only picks the language among the best card's own names. A read that is only part of
+      one of the best card's own names (a name line cut off at one end) confirms that card, in
+      that name's language, even when another card bears the read text as its whole name.
     - A card the image search missed but whose name was read by `strong_similarity` counts as
       certain; with a weaker read it goes first for review.
 
@@ -230,6 +292,11 @@ class NameCheck:
         if match is None or match.similarity < self._min_similarity:
             return recognition
         strong = match.similarity >= self._strong_similarity
+        if certain and match.oracle_id != best.oracle_id:
+            part = containing_name(read, names_of(session, [best.oracle_id]))
+            if part is not None:
+                return replace(recognition, candidates=[in_language(session, best, part.lang), *recognition.candidates[1:]],
+                               name_similarity=part.similarity)
         if certain and not strong:
             own = best_name(read, names_of(session, [best.oracle_id]), prefer_lang=best.lang)
             if own is None or own.similarity < self._min_similarity:

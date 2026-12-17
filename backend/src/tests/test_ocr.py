@@ -39,6 +39,16 @@ class NameLineTest(unittest.TestCase):
     def test_reads_a_clear_name(self):
         self.assertEqual("Llanowar Elves", READER.read(named_card("Llanowar Elves")).text)
 
+    def test_reads_umlauts_and_compares_them_folded(self):
+        self.assertEqual("Höhlenstampfer", READER.read(named_card("Höhlenstampfer")).text)
+        self.assertEqual(1.0, name_similarity("Gehartete Veteranin", "Gehärtete Veteranin"))
+        self.assertEqual(1.0, name_similarity("Strasse", "Straße"))
+
+    def test_finds_the_name_in_a_crop_that_is_off(self):
+        card = named_card("Llanowar Elves")
+        shifted = cv2.copyMakeBorder(card, 40, 0, 0, 0, cv2.BORDER_CONSTANT, value=(200, 120, 30))[:card.shape[0]]
+        self.assertEqual("Llanowar Elves", READER.read(shifted).text)
+
     def test_reads_names_through_the_camera_on_both_sheets(self):
         for name, template, size in (("Elfen von Llanowar", SINGLE, (1600, 900)), ("Delver of Secrets", GRID, (1600, 900)),
                                      ("Sol Ring", SINGLE, (1280, 720))):

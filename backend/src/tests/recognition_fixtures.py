@@ -1,5 +1,6 @@
 import cv2
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import select
 
 from db.cards import Printing, PrintingEmbedding
@@ -75,9 +76,23 @@ def photographed(card: np.ndarray, sideways: bool = False, angle: float | None =
     return np.where(mask[..., None] > 0, warped, frame)
 
 
+UMLAUT_BASES = str.maketrans("äöü", "aou")
+
+
 def named_card(name: str, seed: int = 1) -> np.ndarray:
-    """A card image like `card_image` with a light name bar at the top holding the name, as real cards have."""
+    """
+    A card image like `card_image` with a light name bar at the top holding the name, as real cards
+    have. The bundled font has no umlauts, so ä, ö and ü are drawn as their base letter with two dots above.
+    """
     image = card_image(seed)
     cv2.rectangle(image, (18, 26), (CARD_WIDTH - 18, 76), (215, 225, 230), -1)
-    cv2.putText(image, name, (30, 62), cv2.FONT_HERSHEY_DUPLEX, 0.95, (25, 25, 25), 2, cv2.LINE_AA)
-    return image
+    canvas = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+    draw, font = ImageDraw.Draw(canvas), ImageFont.load_default(size=32)
+    plain = name.translate(UMLAUT_BASES)
+    draw.text((30, 32), plain, fill=(25, 25, 25), font=font)
+    for index, character in enumerate(name):
+        if character in "äöü":
+            left, width = 30 + font.getlength(plain[:index]), font.getlength(plain[index])
+            for x in (left + width * 0.3, left + width * 0.7):
+                draw.ellipse((x - 2, 39, x + 2, 43), fill=(25, 25, 25))
+    return cv2.cvtColor(np.asarray(canvas), cv2.COLOR_RGB2BGR)
