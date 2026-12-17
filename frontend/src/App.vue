@@ -38,7 +38,7 @@ async function logout() {
 
 <template>
   <EmberboxApp>
-    <SiteHeader :name="t('app.name')" :subtitle="t('app.subtitle')">
+    <SiteHeader v-if="!route.meta.bare" :name="t('app.name')" :subtitle="t('app.subtitle')">
       <template v-if="session.user.value" #nav>
         <RouterLink to="/" class="nav-link">{{ t('nav.home') }}</RouterLink>
         <RouterLink to="/sammlung" class="nav-link">{{ t('nav.collection') }}</RouterLink>
@@ -57,7 +57,7 @@ async function logout() {
       <RouterView/>
     </main>
 
-    <SiteFooter/>
+    <SiteFooter v-if="!route.meta.bare"/>
   </EmberboxApp>
 </template>
 

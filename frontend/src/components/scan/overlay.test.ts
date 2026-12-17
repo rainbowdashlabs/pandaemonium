@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {containPlacement, slotOutlines} from './overlay'
+import {containPlacement, phoneOutlines, slotOutlines} from './overlay'
 import type {ScanCard, ScanSlot} from './scanSocket'
 
 describe('containPlacement', () => {
@@ -40,5 +40,15 @@ describe('slotOutlines', () => {
 
     it('does not label the card held up without a sheet', () => {
         expect(slotOutlines(slots.slice(0, 1), false)[0].label).toBeNull()
+    })
+})
+
+describe('phoneOutlines', () => {
+    it('colours like the page and labels cards on a sheet only', () => {
+        const slots = [{corners: CORNERS, status: 'counted' as const, name: 'Sol Ring'},
+            {corners: CORNERS, status: 'moving' as const, name: 'Sol Ring'}, {corners: null, status: 'seen' as const, name: 'x'}]
+        expect(phoneOutlines(slots, true).map(outline => [outline.color, outline.label])).toEqual([['#22c55e', 'Sol Ring'],
+            ['rgba(255, 255, 255, 0.6)', null]])
+        expect(phoneOutlines(slots, false)[0].label).toBeNull()
     })
 })

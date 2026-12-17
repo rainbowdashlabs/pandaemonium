@@ -22,6 +22,8 @@ const routes: RouteRecordRaw[] = [
         meta: {titleKey: 'admin.users.title', admin: true}},
     {path: '/admin/kartendaten', name: 'AdminCardData', component: () => import('../views/AdminCardDataView.vue'),
         meta: {titleKey: 'admin.cardData.title', admin: true}},
+    {path: '/handy/:token', name: 'Phone', component: () => import('../views/PhoneView.vue'),
+        meta: {titleKey: 'phone.title', public: true, bare: true}},
     {path: '/:pathMatch(.*)*', name: 'NotFound', component: () => import('../views/NotFoundView.vue'),
         meta: {titleKey: 'notFound.title', public: true}},
 ]
