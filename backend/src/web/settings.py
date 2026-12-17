@@ -1,5 +1,7 @@
+import json
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DATA = Path(__file__).resolve().parent.parent.parent / "data"
@@ -30,6 +32,7 @@ class Settings(BaseSettings):
     combos_enabled: bool = True
     captures_enabled: bool = True
     analysis_targets: Path | None = None
+    rtc_ice_servers: str = '[{"urls": "stun:stun.cloudflare.com:3478"}]'
 
     model_config = SettingsConfigDict(env_file=".env")
 
@@ -49,6 +52,27 @@ class Settings(BaseSettings):
     def languages(self) -> list[str]:
         """The languages whose printings the card sync imports, English always among them."""
         return sorted({"en"} | {code.strip().lower() for code in self.card_languages.split(",") if code.strip()})
+
+    @property
+    def ice_servers(self) -> list[dict]:
+        """
+        The ICE servers a paired phone and page use to find each other for the live picture, as the
+        browser's RTCPeerConnection takes them.
+        """
+        return json.loads(self.rtc_ice_servers)
+
+    @field_validator("rtc_ice_servers")
+    @classmethod
+    def _readable_ice_servers(cls, value: str) -> str:
+        """Refuses an RTC_ICE_SERVERS that is not a JSON list of servers with `urls`, so a typo stops the start instead of the picture."""
+        try:
+            servers = json.loads(value)
+        except ValueError as error:
+            raise ValueError("RTC_ICE_SERVERS is no JSON") from error
+        if not isinstance(servers, list) or not all(
+                isinstance(server, dict) and isinstance(server.get("urls"), (str, list)) for server in servers):
+            raise ValueError("RTC_ICE_SERVERS must be a list of objects with urls")
+        return value
 
     @property
     def origins(self) -> list[str]:
