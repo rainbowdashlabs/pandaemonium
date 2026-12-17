@@ -14,6 +14,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
+import mathutils
 
 HERE = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
 SHEET = json.loads((HERE / "sheet.json").read_text())
@@ -34,7 +35,7 @@ WHEEL_RISE = 0.3
 FEED_WHEEL_X = 62.0
 FEED_WHEEL_Y = (100.0, 148.0)
 FEED_WHEEL_WIDTH = 6.0
-FIELD_WHEEL_X = 122.0
+FIELD_WHEEL_X = 116.0
 FIELD_WHEEL_Y = (82.0, 166.0)
 FIELD_WHEEL_WIDTH = 3.5
 
@@ -58,15 +59,85 @@ PIN_DIAMETER = 3.0
 PIN_HOLE_DIAMETER = 3.3
 PIN_LENGTH = 2.2
 SHAFT_PINS_X = (6.0, 52.0)
-GUIDE_PINS_X = (90.0, 110.0)
+GUIDE_PINS_X = (90.0, 105.0)
 DRAWER_X = (143.2, 218.0)
 DRAWER_WALL = 1.6
 DRAWER_CLEARANCE = 0.3
 FIT = 0.2
+
+SLEEVED_CARD_LENGTH = 66.0
+AXLE_Z = DECK_TOP + WHEEL_RISE - WHEEL_DIAMETER / 2
+STROKE = (SHEET["slot"]["x"] + SHEET["slot"]["width"] / 2) - ((GATE_X[0] + GATE_X[1]) / 2 - GATE_THICKNESS / 2
+                                                             - SLEEVED_CARD_LENGTH / 2)
+FEED_SECTOR_TEETH = 13
+FEED_PINION_STOP = 269.5
+FEED_LOCK_FROM = 87.0
+LOCK_RADIUS = 28.3
+FLANGE_RADIUS = 27.0
+LOCK_CLEARANCE = 0.3
+SADDLE_OFFSET = 1.5
+GEAR_MODULE = 1.0
+PINION_TEETH = 19
+SECTOR_TEETH = 61
+GEAR_BACKLASH = 0.15
+SECTOR_MARGIN = 2
+SECTOR_REACH = 40.0
+LOCK_PLANE = (BASE_Y[1] + 5.0, BASE_Y[1] + 8.0)
+PLANE_FEED = (BASE_Y[1] + 8.0, BASE_Y[1] + 12.0)
+PLANE_FIELD = (BASE_Y[1] + 12.5, BASE_Y[1] + 16.5)
+PLANE_ARM = (BASE_Y[1] + 17.0, BASE_Y[1] + 21.5)
+LEVER_REST_ANGLE = 100.0
+LEVER_LENGTH = 70.0
+LEVER_ARM_WIDTH = 8.0
+LEVER_HUB_RADIUS = 8.0
+LEVER_HOOK_RADIUS = 20.0
+BAND_ANCHOR = (125.0, 79.0)
+BEAM_Z = (76.0, 82.0)
+LEVER_CORE_RADIUS = 28.9
+LEVER_ARM_CORE_RADIUS = 26.5
+HOOK_LENGTH = 4.0
+DRUM_RADIUS = 12.5
+DRUM_LENGTH = 5.5
+RATCHET_TEETH = 24
+RATCHET_TIP_RADIUS = 9.6
+RATCHET_VALLEY_RADIUS = 10.6
+PAWLS = 3
+PAWL_ROOT_RADIUS = 5.6
+PAWL_TIP_RADIUS = 10.2
+PAWL_THICKNESS = 1.0
+PAWL_SWEEP = 80.0
+NYLOCK_DEPTH = 4.2
+BRAKE_DIAMETER = 14.0
+BRAKE_NUT_THICKNESS = 4.0
+BRAKE_THICKNESS = 1.5
+SPACER_DIAMETER = 6.0
+INNER_RACE_DIAMETER = 4.6
+ROD_CLEARANCE = 3.4
+NUT_POCKET = 5.7
+NUT_DEPTH = 2.6
+BEARING_DIAMETER = 10.15
+BEARING_WIDTH = 4.0
+HUB_DIAMETER = 21.0
+HUB_FLANGE_DIAMETER = 22.0
+HUB_FLANGE = 0.5
+TYRE_STRETCH = 0.3
+FEED_BLOCK_Y = (87.0, 92.0)
+FIELD_BLOCK_Y = (70.0, 75.0)
+BLOCK_HALF_WIDTH = 8.0
+BOSS_DEPTH = 6.0
+RIB_Y = (60.0, 190.0)
+RIB_HEIGHT = 5.0
+BRACKET_X = (77.0, 101.0)
+BRACKET_THICKNESS = 4.0
+BRACKET_SCREWS = ((81.0, 7.0), (97.0, 7.0), (89.0, 19.0))
+SCREW_HEAD = (5.8, 2.2)
+STOP_RADII = (33.0, 42.0)
+STOP_DEPTH = 6.0
 WHEEL_SLOT_CLEARANCE = 0.5
 FIELD_SLOT_CLEARANCE = 0.25
 
-COLOURS = {"white": (0.92, 0.92, 0.9, 1.0), "black": (0.02, 0.02, 0.02, 1.0), "grey": (0.18, 0.18, 0.18, 1.0)}
+COLOURS = {"white": (0.92, 0.92, 0.9, 1.0), "black": (0.02, 0.02, 0.02, 1.0), "grey": (0.18, 0.18, 0.18, 1.0),
+           "tpu": (0.05, 0.05, 0.06, 1.0)}
 
 
 def material(colour: str) -> bpy.types.Material:
@@ -223,6 +294,7 @@ def build_base() -> list[bpy.types.Object]:
     cut(base, black, keep_tool=True)
     cut(base, grey, keep_tool=True)
     base_additions(base)
+    drive_base_additions(base)
     cut(base, cutter("drop_chamfer", drop_chamfer()))
     keep_own_material(base)
     return [base, black, grey]
@@ -426,6 +498,510 @@ def base_additions(base: bpy.types.Object) -> None:
                                                             (0.0, DECK_TOP - DECK_PLATE + 0.1))))
 
 
+def rotated(point: tuple[float, float], centre: tuple[float, float], degrees: float) -> tuple[float, float]:
+    """A point in the xz plane turned about a centre, counterclockwise seen with x right and z up."""
+    angle = math.radians(degrees)
+    dx, dz = point[0] - centre[0], point[1] - centre[1]
+    return (centre[0] + dx * math.cos(angle) - dz * math.sin(angle),
+            centre[1] + dx * math.sin(angle) + dz * math.cos(angle))
+
+
+def polar(centre: tuple[float, float], radius: float, degrees: float) -> tuple[float, float]:
+    angle = math.radians(degrees)
+    return centre[0] + radius * math.cos(angle), centre[1] + radius * math.sin(angle)
+
+
+def circle_outline(centre: tuple[float, float], radius: float, segments: int = 48) -> list[tuple[float, float]]:
+    return [polar(centre, radius, 360 * index / segments) for index in range(segments)]
+
+
+def teardrop_outline(centre: tuple[float, float], radius: float, segments: int = 48) -> list[tuple[float, float]]:
+    """
+    A round hole with a 45° point downward: the base is printed upside down, so the point faces up
+    in the printer and the hole's top needs no support.
+    """
+    points = [point for point in circle_outline(centre, radius, segments)
+              if not -135 < math.degrees(math.atan2(point[1] - centre[1], point[0] - centre[0])) < -45]
+    points.append((centre[0], centre[1] - radius * math.sqrt(2)))
+    return sorted(points, key=lambda point: math.atan2(point[1] - centre[1], point[0] - centre[0]))
+
+
+def extrude_xz(outline: list[tuple[float, float]], y: tuple[float, float]) -> bmesh.types.BMesh:
+    """A solid from an outline in the xz plane (counterclockwise, any shape), spanning sheet y."""
+    mesh = bmesh.new()
+    front = [mesh.verts.new((x, -y[0], z)) for x, z in outline]
+    face = mesh.faces.new(front)
+    extruded = bmesh.ops.extrude_face_region(mesh, geom=[face])
+    for vertex in (element for element in extruded["geom"] if isinstance(element, bmesh.types.BMVert)):
+        vertex.co.y = -y[1]
+    bmesh.ops.recalc_face_normals(mesh, faces=list(mesh.faces))
+    return mesh
+
+
+def involute_half_angle(radius: float, teeth: int, module: float) -> float:
+    """Half the angular thickness of a 20° involute tooth at a radius, less half of GEAR_BACKLASH."""
+    pitch = module * teeth / 2
+    base = pitch * math.cos(math.radians(20))
+    alpha = math.acos(min(1.0, base / max(radius, base)))
+    return math.pi / (2 * teeth) - GEAR_BACKLASH / (2 * pitch) + involute(math.radians(20)) - involute(alpha)
+
+
+def involute(alpha: float) -> float:
+    return math.tan(alpha) - alpha
+
+
+def gear_outline(centre: tuple[float, float], teeth: int, module: float, first_tooth: float) -> list[tuple[float, float]]:
+    """
+    A spur gear's outline in the xz plane, counterclockwise, with a tooth centred at
+    `first_tooth` degrees; below the base circle the flanks run radially down to the root.
+    """
+    pitch = module * teeth / 2
+    base = pitch * math.cos(math.radians(20))
+    tip, root = pitch + module, pitch - 1.25 * module
+    start = max(root, base)
+    flank = ([root] if root < base else []) + [start + (tip - start) * step / 6 for step in range(7)]
+    points = []
+    for tooth in range(teeth):
+        middle = math.radians(first_tooth) + 2 * math.pi * tooth / teeth
+        rising = [(radius, middle - involute_half_angle(radius, teeth, module)) for radius in flank]
+        falling = [(radius, middle + involute_half_angle(radius, teeth, module)) for radius in reversed(flank)]
+        points += [(centre[0] + radius * math.cos(angle), centre[1] + radius * math.sin(angle))
+                   for radius, angle in rising + falling]
+    return points
+
+
+def ratchet_outline(centre: tuple[float, float]) -> list[tuple[float, float]]:
+    """
+    The inside of a freewheel drum: RATCHET_TEETH saw teeth whose ramps rise counterclockwise and
+    whose steep faces face clockwise, so a drum turning clockwise (feeding) catches the pawls.
+    """
+    points = []
+    pitch = 360 / RATCHET_TEETH
+    for tooth in range(RATCHET_TEETH):
+        start = tooth * pitch
+        points += [polar(centre, RATCHET_TIP_RADIUS + (RATCHET_VALLEY_RADIUS - RATCHET_TIP_RADIUS) * step / 5,
+                         start + pitch * step / 5 - (0.01 if step == 5 else 0)) for step in range(6)]
+    return points
+
+
+def hex_outline(centre: tuple[float, float], across_flats: float) -> list[tuple[float, float]]:
+    return [polar(centre, across_flats / math.sqrt(3), 30 + 60 * index) for index in range(6)]
+
+
+def pawl_outline(centre: tuple[float, float], root_angle: float) -> list[tuple[float, float]]:
+    """
+    One flexible pawl of a freewheel hub: a strip spiralling counterclockwise from the hub ring to
+    a tip that reaches into the drum's teeth; pushed clockwise at its tip it is loaded in
+    compression and drives the hub, pushed the other way it bends inward over the ramps.
+    """
+    steps = 10
+    inner, outer = [], []
+    for step in range(steps + 1):
+        share = step / steps
+        radius = PAWL_ROOT_RADIUS + (PAWL_TIP_RADIUS - PAWL_ROOT_RADIUS) * share
+        angle = root_angle + PAWL_SWEEP * share
+        inner.append(polar(centre, radius - PAWL_THICKNESS / 2, angle))
+        outer.append(polar(centre, radius + PAWL_THICKNESS / 2, angle))
+    return inner + list(reversed(outer))
+
+
+def pawl_roots() -> list[float]:
+    """
+    Where the pawls start: a third of a tooth apart beyond even spacing, so one of them catches
+    every RATCHET_STEP degrees instead of all together once per tooth.
+    """
+    pitch = 360 / RATCHET_TEETH
+    return [index * (360 / PAWLS + pitch / PAWLS) for index in range(PAWLS)]
+
+
+def axle_hole(name: str, centre: tuple[float, float], y: tuple[float, float], diameter: float) -> bpy.types.Object:
+    return cutter(name, extrude_xz(circle_outline(centre, diameter / 2, 32), y))
+
+
+def axle(kind: str) -> tuple[float, float]:
+    """The axle centre of the feed wheel W1 or the field wheel W2 in the xz plane."""
+    return (FEED_WHEEL_X if kind == "feed" else FIELD_WHEEL_X), AXLE_Z
+
+
+def pivot() -> tuple[float, float]:
+    """The lever's pivot: as far from both axles as the gears need, above the deck between them."""
+    distance = GEAR_MODULE * (SECTOR_TEETH + PINION_TEETH) / 2
+    half = (FIELD_WHEEL_X - FEED_WHEEL_X) / 2
+    return FEED_WHEEL_X + half, AXLE_Z + math.sqrt(distance ** 2 - half ** 2)
+
+
+def direction(origin: tuple[float, float], target: tuple[float, float]) -> float:
+    return math.degrees(math.atan2(target[1] - origin[1], target[0] - origin[0]))
+
+
+def wheel_turn(travel: float) -> float:
+    """Degrees a wheel turns to move a card by `travel` millimetres."""
+    return math.degrees(travel / (WHEEL_DIAMETER / 2))
+
+
+def wheel_travel(degrees: float) -> float:
+    """Millimetres a card moves while a wheel turns by `degrees`."""
+    return math.radians(degrees) * WHEEL_DIAMETER / 2
+
+
+def ratchet_step() -> float:
+    """The angle after which the next pawl catches: a tooth's pitch shared among the staggered pawls."""
+    return 360 / (RATCHET_TEETH * PAWLS)
+
+
+def backlash_degrees() -> float:
+    """The gear backlash of a sector and its pinion, as an angle of the pinion."""
+    return math.degrees(2 * GEAR_BACKLASH / (GEAR_MODULE * PINION_TEETH / 2))
+
+
+def delivered_turn(pinion_turn: float) -> float:
+    """
+    How far a wheel turns per press once presses repeat: the pinion turns back by its turn less the
+    backlash, and the next press only drives the wheel from the next ratchet step on.
+    """
+    return ratchet_step() * math.floor((pinion_turn - backlash_degrees()) / ratchet_step())
+
+
+def field_lever_turn() -> float:
+    """
+    The lever's full turn: the field pinion turns so far that, after backlash and the ratchet
+    steps, the field wheel moves the card by the ratchet step nearest to STROKE, with half a step
+    to spare either side.
+    """
+    step = ratchet_step()
+    wanted = round(wheel_turn(STROKE) / step) * step
+    return (wanted + step / 2 + backlash_degrees()) * PINION_TEETH / SECTOR_TEETH
+
+
+def build_wheels() -> list[bpy.types.Object]:
+    """
+    The wheels' hubs (PLA) and tyres (TPU): a hub carries an M3 nut in a hex pocket, so a nut on
+    either side locks it on the threaded rod where its slot is; the tyre sits in the hub's groove.
+    """
+    parts = []
+    for kind, ys, width in (("feed", FEED_WHEEL_Y, FEED_WHEEL_WIDTH), ("field", FIELD_WHEEL_Y, FIELD_WHEEL_WIDTH)):
+        centre = axle(kind)
+        for index, y in enumerate(ys):
+            span = (y - width / 2, y + width / 2)
+            hub = mesh_object(f"hub_{kind}_{index}", extrude_xz(circle_outline(centre, HUB_FLANGE_DIAMETER / 2, 64), span))
+            cut(hub, cutter("tyre_groove", extrude_xz(circle_outline(centre, HUB_DIAMETER / 2 + 2, 64),
+                                                        (span[0] + HUB_FLANGE, span[1] - HUB_FLANGE))))
+            join(hub, mesh_object("_hub_core", extrude_xz(circle_outline(centre, HUB_DIAMETER / 2, 64),
+                                                           (span[0] + HUB_FLANGE - 0.01, span[1] - HUB_FLANGE + 0.01))))
+            cut(hub, axle_hole("hub_bore", centre, (span[0] - 1, span[1] + 1), ROD_CLEARANCE))
+            cut(hub, cutter("hub_nut", extrude_xz(hex_outline(centre, NUT_POCKET), (span[0] - 1, span[0] + NUT_DEPTH))))
+            tyre = mesh_object(f"tyre_{kind}_{index}", extrude_xz(circle_outline(centre, WHEEL_DIAMETER / 2, 96),
+                                                                  (span[0] + HUB_FLANGE, span[1] - HUB_FLANGE)), "tpu")
+            cut(tyre, cutter("tyre_bore", extrude_xz(circle_outline(centre, HUB_DIAMETER / 2 - TYRE_STRETCH, 96),
+                                                     (span[0], span[1]))))
+            parts += [hub, tyre]
+    return parts
+
+
+def bearing_seat(name: str, centre: tuple[float, float], y: tuple[float, float]) -> bpy.types.Object:
+    return cutter(name, extrude_xz(teardrop_outline(centre, BEARING_DIAMETER / 2), y))
+
+
+def drive_base_additions(base: bpy.types.Object) -> None:
+    """
+    What the drive needs in the base: bearing blocks under the deck for the axles' inner ends,
+    bosses in the front wall for their outer bearings, ribs from wall to wall that stiffen the
+    deck, and bosses with nut slots, open to the bottom, for the bracket's screws.
+    """
+    front = BASE_Y[1]
+    plate_bottom = DECK_TOP - DECK_PLATE
+    for kind, block_y in (("feed", FEED_BLOCK_Y), ("field", FIELD_BLOCK_Y)):
+        centre = axle(kind)
+        block_x = (centre[0] - BLOCK_HALF_WIDTH, centre[0] + BLOCK_HALF_WIDTH)
+        bottom = centre[1] - BEARING_DIAMETER / 2 - 3
+        join(base, mesh_object(f"_block_{kind}", box(block_x, block_y, (bottom, plate_bottom + 0.1))))
+        join(base, mesh_object(f"_boss_{kind}", box(block_x, (front - BOSS_DEPTH, front - 0.1), (bottom, plate_bottom + 0.1))))
+        cut(base, bearing_seat(f"seat_block_{kind}", centre, (block_y[0] + 1, block_y[1] + 1)))
+        cut(base, bearing_seat(f"seat_boss_{kind}", centre, (front - BEARING_WIDTH, front + 1)))
+        cut(base, axle_hole(f"rod_block_{kind}", centre, (block_y[0] - 1, block_y[1]), ROD_CLEARANCE))
+        cut(base, axle_hole(f"rod_boss_{kind}", centre, (front - BOSS_DEPTH - 1, front), ROD_CLEARANCE))
+    for index, y in enumerate(RIB_Y):
+        join(base, mesh_object(f"_rib_{index}", box((BASE_X[0] + WALL - 0.1, BASE_X[1] - WALL + 0.1), (y - 1, y + 1),
+                                                   (plate_bottom - RIB_HEIGHT, plate_bottom + 0.1))))
+    for index, (x, z) in enumerate(BRACKET_SCREWS):
+        join(base, mesh_object(f"_screw_boss_{index}", box((x - 5, x + 5), (front - 8, front - 0.1),
+                                                           (0.0, min(z + 5, plate_bottom + 0.1)))))
+        cut(base, axle_hole(f"screw_{index}", (x, z), (front - 9, front + 1), ROD_CLEARANCE))
+        nut = hex_outline((x, z), NUT_POCKET)
+        slot = [(x - NUT_POCKET / 2, -1.0), (x + NUT_POCKET / 2, -1.0), (x + NUT_POCKET / 2, z), (x - NUT_POCKET / 2, z)]
+        for part, outline in (("nut", nut), ("slot", slot)):
+            cut(base, cutter(f"screw_{part}_{index}", extrude_xz(outline, (front - 6, front - 6 + NUT_DEPTH))))
+
+
+def intersect(target: bpy.types.Object, tool: bpy.types.Object) -> None:
+    """Keeps only what the target shares with the tool, and removes the tool."""
+    modifier = target.modifiers.new("keep", "BOOLEAN")
+    modifier.operation = "INTERSECT"
+    modifier.solver = "EXACT"
+    modifier.object = tool
+    with bpy.context.temp_override(object=target, active_object=target):
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+    bpy.data.objects.remove(tool, do_unlink=True)
+
+
+def arc_wedge(centre: tuple[float, float], radius: float, first: float, last: float) -> list[tuple[float, float]]:
+    return [centre] + [polar(centre, radius, first + (last - first) * step / 24) for step in range(25)]
+
+
+def sector(name: str, kind: str, plane: tuple[float, float]) -> bpy.types.Object:
+    """
+    One toothed sector of the lever, meshing with the pinion of the W1 or W2 axle: a disc kept
+    clear of that pinion, with teeth only along the arc that passes the pinion, ending in tooth
+    gaps. The field sector's arc covers the whole turn plus SECTOR_MARGIN teeth either side. The
+    feed sector has FEED_SECTOR_TEETH teeth beyond the one meshing at rest, so its pinion stops at
+    FEED_PINION_STOP (see `lock_arc` for what holds it there).
+    """
+    centre = pivot()
+    towards = direction(centre, axle(kind))
+    pitch_angle = 360 / SECTOR_TEETH
+    last = towards + (SECTOR_MARGIN + 0.5) * pitch_angle
+    if kind == "feed":
+        first = towards - (FEED_SECTOR_TEETH + 0.5) * pitch_angle
+    else:
+        first = towards - (math.ceil(field_lever_turn() / pitch_angle) + SECTOR_MARGIN + 0.5) * pitch_angle
+    teeth = mesh_object(name, extrude_xz(gear_outline(centre, SECTOR_TEETH, GEAR_MODULE, towards), plane))
+    intersect(teeth, mesh_object("_wedge", extrude_xz(arc_wedge(centre, SECTOR_REACH, first, last),
+                                                      (plane[0] - 1, plane[1] + 1))))
+    root = GEAR_MODULE * SECTOR_TEETH / 2 - 1.25 * GEAR_MODULE
+    join(teeth, mesh_object("_sector_disc", extrude_xz(circle_outline(centre, root - 0.3, 96), plane)))
+    return teeth
+
+
+def lock_arc() -> list[tuple[float, float]]:
+    """
+    The locking arc under the lever: from FEED_LOCK_FROM, just after the feed sector's last
+    contact, to the end of the press, a band out to LOCK_RADIUS passes the feed pinion's drum and
+    sits in its saddle, so the pinion keeps its angle until the teeth mesh again on the way back
+    (the principle of a Geneva drive). Elsewhere the lever's flange stays at FLANGE_RADIUS, clear
+    of the drum.
+    """
+    centre = pivot()
+    towards = direction(centre, axle("feed"))
+    first, last = towards - field_lever_turn() - 6, towards - FEED_LOCK_FROM
+    outer = [polar(centre, LOCK_RADIUS, first + (last - first) * step / 24) for step in range(25)]
+    inner = [polar(centre, FLANGE_RADIUS - 2, last - (last - first) * step / 24) for step in range(25)]
+    return outer + inner
+
+
+def build_lever() -> list[bpy.types.Object]:
+    """
+    The lever: a hub on two 623ZZ bearings (a spacer tube between their inner races) around the
+    pivot screw, the two toothed sectors on a solid core, and an arm with a foot at its tip.
+    Pressed until the foot meets the table, the lever has turned by `field_lever_turn()`. A rubber
+    band from the arm's hook to the bracket's anchor pulls it back against the bracket's stop.
+    Printed with the flange on the bed: the flange reaches out under the feed sector's teeth except
+    where the feed drum passes (there it stays at FLANGE_RADIUS); the arm beyond the core needs
+    support.
+    """
+    centre = pivot()
+    hub_y = (LOCK_PLANE[0], PLANE_ARM[1])
+    flange_y = (LOCK_PLANE[0], PLANE_FEED[0] + 0.2)
+    lever = mesh_object("lever", extrude_xz(circle_outline(centre, LEVER_CORE_RADIUS, 96), flange_y))
+    towards = direction(centre, axle("feed"))
+    half_width = math.degrees(math.asin((DRUM_RADIUS + 1) / (GEAR_MODULE * (SECTOR_TEETH + PINION_TEETH) / 2)))
+    sweep = (towards - field_lever_turn() - half_width, towards + half_width)
+    clear = [polar(centre, SECTOR_REACH, sweep[0] + (sweep[1] - sweep[0]) * step / 24) for step in range(25)]
+    clear += [polar(centre, FLANGE_RADIUS, sweep[1] - (sweep[1] - sweep[0]) * step / 24) for step in range(25)]
+    cut(lever, cutter("flange_clearance", extrude_xz(clear, (flange_y[0] - 1, flange_y[1] - 0.2))))
+    if FEED_LOCK_FROM < field_lever_turn():
+        join(lever, mesh_object("_lock", extrude_xz(lock_arc(), (LOCK_PLANE[0], PLANE_FEED[0] + 0.2))))
+    join(lever, mesh_object("_core", extrude_xz(circle_outline(centre, LEVER_CORE_RADIUS, 96),
+                                                (PLANE_FEED[0] + 0.2, PLANE_FIELD[1] - 0.2))))
+    join(lever, mesh_object("_arm_core", extrude_xz(circle_outline(centre, LEVER_ARM_CORE_RADIUS, 96),
+                                                    (PLANE_FIELD[1] - 0.2, PLANE_ARM[1] - 0.2))))
+    join(lever, sector("_sector_field", "field", PLANE_FIELD))
+    join(lever, sector("_sector_feed", "feed", PLANE_FEED))
+    rest = LEVER_REST_ANGLE
+    half = LEVER_ARM_WIDTH / 2
+    root, tip = polar(centre, LEVER_HUB_RADIUS - 1, rest), polar(centre, LEVER_LENGTH, rest)
+    arm = [polar(root, half, rest - 90), polar(tip, half, rest - 90), polar(tip, half, rest + 90), polar(root, half, rest + 90)]
+    join(lever, mesh_object("_arm", extrude_xz(arm, PLANE_ARM)))
+    pressed = field_lever_turn()
+    end = rotated(polar(centre, LEVER_LENGTH - half, rest), centre, pressed)
+    foot = [(end[0] - half, 0.0), (end[0] + half, 0.0), (end[0] + half, end[1] + 1), (end[0] - half, end[1] + 1)]
+    join(lever, mesh_object("_foot", extrude_xz([rotated(point, centre, -pressed) for point in foot], PLANE_ARM)))
+    add_hook(lever, polar(centre, LEVER_HOOK_RADIUS, rest), PLANE_ARM[1])
+    cut(lever, axle_hole("pivot_bore", centre, (hub_y[0] - 1, hub_y[1] + 1), INNER_RACE_DIAMETER + 0.6))
+    for side, span in (("in", (hub_y[0] - 1, hub_y[0] + BEARING_WIDTH)), ("out", (hub_y[1] - BEARING_WIDTH, hub_y[1] + 1))):
+        cut(lever, cutter(f"bearing_{side}", extrude_xz(circle_outline(centre, BEARING_DIAMETER / 2, 48), span)))
+    return [lever]
+
+
+def add_hook(target: bpy.types.Object, at: tuple[float, float], face: float) -> None:
+    """A rubber band hook: a peg with a head, standing out of the part's face at sheet y `face`."""
+    join(target, mesh_object("_hook", extrude_xz(circle_outline(at, 1.5, 24), (face - 0.5, face + HOOK_LENGTH))))
+    join(target, mesh_object("_hook_head", extrude_xz(circle_outline(at, 2.5, 24), (face + HOOK_LENGTH - 1, face + HOOK_LENGTH))))
+
+
+def build_pinions() -> list[bpy.types.Object]:
+    """
+    The pinions with their freewheels: each pinion turns freely on its rod and carries a drum with
+    saw teeth inside; a hub locked on the rod by a nylon insert nut in its blind hex pocket carries
+    the staggered pawls. The feed pinion's drum opens towards the base, the field pinion's outward.
+    The feed pinion's drum has a saddle where the lever's locking arc holds it after its teeth ran out;
+    the saddle sits SADDLE_OFFSET further on, because the teeth find their way back in from that side.
+    """
+    parts = []
+    front = BASE_Y[1]
+    for kind, plane, drum_y in (("feed", PLANE_FEED, (front + 0.4, PLANE_FEED[0] - 0.5)),
+                                ("field", PLANE_FIELD, (PLANE_FIELD[1] + 0.5, PLANE_FIELD[1] + 0.5 + DRUM_LENGTH))):
+        centre = axle(kind)
+        facing = direction(centre, pivot())
+        pinion = mesh_object(f"pinion_{kind}", extrude_xz(
+            gear_outline(centre, PINION_TEETH, GEAR_MODULE, facing + 180 / PINION_TEETH), plane))
+        bridge = (drum_y[1] - 0.01, plane[0] + 0.01) if kind == "feed" else (plane[1] - 0.01, drum_y[0] + 0.01)
+        join(pinion, mesh_object("_bridge", extrude_xz(circle_outline(centre, 8.0, 48), bridge)))
+        join(pinion, mesh_object("_drum", extrude_xz(circle_outline(centre, DRUM_RADIUS, 96), drum_y)))
+        cut(pinion, axle_hole("pinion_bore", centre, (drum_y[0] - 1, plane[1] + 1) if kind == "feed"
+                              else (plane[0] - 1, drum_y[1] + 1), ROD_CLEARANCE + 0.2))
+        inside = (drum_y[0] - 1, drum_y[1]) if kind == "feed" else (drum_y[0], drum_y[1] + 1)
+        cut(pinion, cutter("drum_inside", extrude_xz(ratchet_outline(centre), inside)))
+        if kind == "feed":
+            saddle = polar(centre, GEAR_MODULE * (SECTOR_TEETH + PINION_TEETH) / 2,
+                           facing + FEED_PINION_STOP + SADDLE_OFFSET)
+            cut(pinion, cutter("saddle", extrude_xz(circle_outline(saddle, LOCK_RADIUS + LOCK_CLEARANCE, 192),
+                                                    (LOCK_PLANE[0] - 0.3, drum_y[1] + 0.01))))
+        hub_y = (drum_y[0] + 0.2, drum_y[1] - 0.2)
+        hub = mesh_object(f"freewheel_{kind}", extrude_xz(circle_outline(centre, PAWL_ROOT_RADIUS + 0.4, 48), hub_y))
+        for root_angle in pawl_roots():
+            join(hub, mesh_object("_pawl", extrude_xz(pawl_outline(centre, root_angle), hub_y)))
+        cut(hub, axle_hole("freewheel_bore", centre, (hub_y[0] - 1, hub_y[1] + 1), ROD_CLEARANCE))
+        pocket = (hub_y[0] - 1, hub_y[0] + NYLOCK_DEPTH) if kind == "feed" else (hub_y[1] - NYLOCK_DEPTH, hub_y[1] + 1)
+        cut(hub, cutter("freewheel_nut", extrude_xz(hex_outline(centre, NUT_POCKET), pocket)))
+        parts += [pinion, hub]
+    return parts
+
+
+def build_axle_parts() -> list[bpy.types.Object]:
+    """
+    What locates the parts along the rods and holds the field wheel still on the return:
+    - a TPU brake washer on the field rod, pressed against the front boss around the bearing seat
+      by a nylon insert nut (DIN 985) right behind it, whose prevailing torque keeps the turning rod
+      from unscrewing it; its drag does not pass through the freewheeling pinion and
+      is larger than the pawls' drag on the return; the feed wheel needs none, because the stack
+      presses the bottom card onto it;
+    - the field rod's spacer tube from the brake nut to the field pinion, which sits between it and
+      the freewheel hub with a little play;
+    - the pivot's spacer tube between the lever's two inner bearing races.
+    """
+    front = BASE_Y[1]
+    centre = axle("field")
+    washer = mesh_object("brake_field", extrude_xz(circle_outline(centre, BRAKE_DIAMETER / 2, 64),
+                                                   (front, front + BRAKE_THICKNESS)), "tpu")
+    cut(washer, axle_hole("brake_bore", centre, (front - 1, front + BRAKE_THICKNESS + 1), 2.9))
+    parts = [washer]
+    tube = mesh_object("spacer_field", extrude_xz(circle_outline(centre, SPACER_DIAMETER / 2, 48),
+                                                  (front + BRAKE_THICKNESS + BRAKE_NUT_THICKNESS + 0.2,
+                                                   PLANE_FIELD[0] - 0.3)))
+    cut(tube, axle_hole("spacer_bore", centre, (front, PLANE_FIELD[0]), ROD_CLEARANCE))
+    centre = pivot()
+    pivot_tube = mesh_object("spacer_pivot", extrude_xz(circle_outline(centre, INNER_RACE_DIAMETER / 2, 48),
+                                                        (LOCK_PLANE[0] + BEARING_WIDTH, PLANE_ARM[1] - BEARING_WIDTH)))
+    cut(pivot_tube, axle_hole("pivot_spacer_bore", centre, (LOCK_PLANE[0], PLANE_ARM[1]), ROD_CLEARANCE))
+    return parts + [tube, pivot_tube]
+
+
+def build_bracket() -> list[bpy.types.Object]:
+    """
+    The bracket in front of the base, screwed to the front wall with three M3 screws whose heads
+    sink into it: it holds the pivot screw's nut, a ring that bears only on the lever's inner
+    bearing race, the bar whose face is the lever's rest stop, and a beam over the sectors to the
+    rubber band's anchor. Printed with its back on the bed.
+    """
+    centre = pivot()
+    front = BASE_Y[1]
+    plate_y = (front, front + BRACKET_THICKNESS)
+    rest = LEVER_REST_ANGLE
+    half = LEVER_ARM_WIDTH / 2
+    near = polar(polar(centre, STOP_RADII[0], rest), half, rest - 90)
+    far = polar(polar(centre, STOP_RADII[1], rest), half, rest - 90)
+    stop = [near, polar(near, STOP_DEPTH, rest - 90), polar(far, STOP_DEPTH, rest - 90), far]
+    top = max(point[1] for point in stop)
+    bracket = mesh_object("bracket", extrude_xz([(BRACKET_X[0], 0.0), (BRACKET_X[1], 0.0), (BRACKET_X[1], top),
+                                                 (BRACKET_X[0], top)], plate_y))
+    join(bracket, mesh_object("_stop", extrude_xz(stop, (plate_y[1] - 0.1, PLANE_ARM[1]))))
+    beam_start = min(stop[1][0], stop[2][0])
+    beam = [(beam_start, BEAM_Z[0]), (BAND_ANCHOR[0] + 3, BEAM_Z[0]), (BAND_ANCHOR[0] + 3, BEAM_Z[1]), (beam_start, BEAM_Z[1])]
+    join(bracket, mesh_object("_beam", extrude_xz(beam, (plate_y[0], PLANE_ARM[1]))))
+    add_hook(bracket, BAND_ANCHOR, PLANE_ARM[1])
+    join(bracket, mesh_object("_race_ring", extrude_xz(circle_outline(centre, INNER_RACE_DIAMETER / 2, 32),
+                                                       (plate_y[1] - 0.1, LOCK_PLANE[0]))))
+    cut(bracket, axle_hole("pivot_screw", centre, (plate_y[0] - 1, LOCK_PLANE[0] + 1), ROD_CLEARANCE))
+    cut(bracket, cutter("pivot_nut", extrude_xz(hex_outline(centre, NUT_POCKET), (plate_y[0] - 1, plate_y[0] + NUT_DEPTH))))
+    for index, (x, z) in enumerate(BRACKET_SCREWS):
+        cut(bracket, axle_hole(f"bracket_screw_{index}", (x, z), (plate_y[0] - 1, plate_y[1] + 1), ROD_CLEARANCE))
+        cut(bracket, axle_hole(f"bracket_head_{index}", (x, z), (plate_y[1] - SCREW_HEAD[1], plate_y[1] + 1), SCREW_HEAD[0]))
+    return [bracket]
+
+
+def pose_drive(press: float) -> None:
+    """
+    Shows the drive with the lever pressed by `press` degrees: the lever turns, the field pinion
+    turns with its sector all the way and the feed pinion only up to FEED_PINION_STOP. The first
+    call moves each turning part's mesh so its origin lies on its axis; after that only the
+    objects' rotations change. Wheels, freewheels and nuts are not shown turning.
+    """
+    centre = pivot()
+    ratio = SECTOR_TEETH / PINION_TEETH
+    turns = {"lever": (centre, press), "pinion_field": (axle("field"), -press * ratio),
+             "pinion_feed": (axle("feed"), -min(press * ratio, FEED_PINION_STOP))}
+    for name, (origin, degrees) in turns.items():
+        part = bpy.data.objects.get(name)
+        if part is None:
+            continue
+        if tuple(part.location) == (0.0, 0.0, 0.0):
+            part.data.transform(mathutils.Matrix.Translation((-origin[0], 0.0, -origin[1])))
+            part.location = (origin[0], 0.0, origin[1])
+        part.rotation_euler = (0.0, -math.radians(degrees), 0.0)
+
+
+def feed_contact(path: str = "") -> tuple[float, float]:
+    """
+    Measures the feed sector against its pinion by stepping the lever 0.5° at a time and pushing
+    the pinion on while the two overlap: returns how far the pinion turned and the lever angle of
+    the last contact, the figures FEED_PINION_STOP and FEED_LOCK_FROM are set from. Slow (minutes).
+    """
+    lever, pinion = bpy.data.objects["lever"], bpy.data.objects["pinion_feed"]
+    angle, last = 0.0, 0.0
+    for step in range(int(field_lever_turn() * 2) + 1):
+        pose_drive(step / 2)
+        pinion.rotation_euler = (0.0, math.radians(angle), 0.0)
+        bpy.context.view_layer.update()
+        while overlap_volume(lever, pinion) > 0.005 and angle < 400:
+            angle += 0.5
+            pinion.rotation_euler = (0.0, math.radians(angle), 0.0)
+            bpy.context.view_layer.update()
+            last = step / 2
+    return angle, last
+
+
+def overlap_volume(first: bpy.types.Object, second: bpy.types.Object) -> float:
+    """The volume two posed parts share, for clearance checks."""
+    probe = first.copy()
+    probe.data = first.data.copy()
+    bpy.context.scene.collection.objects.link(probe)
+    modifier = probe.modifiers.new("probe", "BOOLEAN")
+    modifier.operation = "INTERSECT"
+    modifier.solver = "EXACT"
+    modifier.object = second
+    bpy.context.view_layer.update()
+    with bpy.context.temp_override(object=probe, active_object=probe):
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+    mesh = bmesh.new()
+    mesh.from_mesh(probe.data)
+    volume = mesh.calc_volume()
+    mesh.free()
+    data = probe.data
+    bpy.data.objects.remove(probe, do_unlink=True)
+    bpy.data.meshes.remove(data)
+    return volume
+
+
 def render_phone_view(path: str, height: float = 135.0, card: tuple[float, float, float] | None = None,
                       stack: bool = False) -> None:
     """
@@ -498,6 +1074,8 @@ def build() -> dict[str, list[bpy.types.Object]]:
     for mode in GATE_GAPS:
         parts[f"gate_{mode}"] = build_gate(mode)
         parts[f"guides_{mode}"] = build_guides(mode)
+    parts.update({"wheels": build_wheels(), "pinions": build_pinions(), "lever": build_lever(), "bracket": build_bracket(),
+                  "axle_parts": build_axle_parts()})
     return parts
 
 
