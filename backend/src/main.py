@@ -18,7 +18,7 @@ from db.migrate import upgrade
 from recognition.embedding import FastEmbedder
 from recognition.ocr import NameReader
 from services.combos import ComboFinder
-from recognition.index import build_index
+from recognition.index import build_art_index, build_index
 from services.card_data import sync_cards
 from services.jobs import JobKind, JobRunner
 from services.scryfall import Scryfall
@@ -86,7 +86,7 @@ async def lifespan(application: FastAPI):
     runner = JobRunner(SessionFactory, {
         JobKind.CARDS: lambda: sync_cards(SessionFactory, scryfall, settings.card_data_dir, settings.languages),
         JobKind.TAGS: lambda: sync_tags(SessionFactory, scryfall),
-        JobKind.IMAGES: lambda: build_index(SessionFactory, client, embedder),
+        JobKind.IMAGES: lambda: build_index(SessionFactory, client, embedder) | build_art_index(SessionFactory, client, embedder),
         JobKind.TEXTS: lambda: build_text_index(SessionFactory, text_embedder),
     })
     runner.recover()

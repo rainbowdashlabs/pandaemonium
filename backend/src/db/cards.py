@@ -92,6 +92,21 @@ class PrintingEmbedding(Base):
     )
 
 
+class PrintingArtEmbedding(Base):
+    """
+    The embedding of a basic land printing's artwork (Scryfall's art crop), with the model and the
+    image address it was made from; it tells apart the many printings of a basic land, which the
+    whole card's image barely does.
+    """
+
+    __tablename__ = "printing_art_embedding"
+
+    scryfall_id: Mapped[str] = mapped_column(ForeignKey("printing.scryfall_id", ondelete="CASCADE"), primary_key=True)
+    model: Mapped[str] = mapped_column(String(80))
+    image_url: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+
+
 class CardTextEmbedding(Base):
     """
     The embedding of a card's rules text and type line the builder compares cards by, with the
