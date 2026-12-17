@@ -2,7 +2,8 @@ import {describe, expect, it} from 'vitest'
 import {containPlacement, cropFraming, phoneOutlines, settledCrop, slotOutlines, slotsCrop, WHOLE_FRAME} from './overlay'
 import type {ScanCard, ScanSlot} from './scanSocket'
 
-const NO_DETAILS = {candidates: [], margin: 0, read_name: null, read_confidence: null, name_similarity: null}
+const NO_DETAILS = {candidates: [], margin: 0, read_name: null, read_confidence: null, name_similarity: null,
+    read_collector: null, printing_read: false}
 
 describe('containPlacement', () => {
     it('fills a box of the same shape', () => {

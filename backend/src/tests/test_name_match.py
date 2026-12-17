@@ -1,5 +1,6 @@
 import tempfile
 import uuid
+from unittest import mock
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import numpy as np
 
 from db.cards import Card
 from db.engine import SessionFactory
-from recognition.ocr import NameCheck, ReadName, match_name, name_similarity
+from recognition.ocr import NameCheck, NameMatch, ReadName, match_name, name_similarity
 from recognition.search import Candidate, Recognition
 from services.card_data import sync_cards
 from tests.database import DatabaseTestCase
@@ -43,15 +44,21 @@ class NameMatchTest(DatabaseTestCase):
 
 
 class FakeReader:
-    """Reads whatever text it was given, as if OCR had read it from the name line."""
+    """Reads whatever text it was given, as if OCR had read it from the name line, and the given lines anywhere else."""
 
-    def __init__(self, text: str):
+    def __init__(self, text: str, lines: tuple[str, ...] = ()):
         self.text = text
+        self.lines = list(lines)
         self.reads = 0
+        self.line_reads = 0
 
     def read(self, card) -> ReadName:
         self.reads += 1
         return ReadName(self.text, 0.9)
+
+    def read_lines(self, image) -> list[str]:
+        self.line_reads += 1
+        return self.lines
 
 
 def candidate(oracle_id: str, name: str, printing_id: str, set_code: str, number: str, similarity: float,
@@ -111,6 +118,14 @@ class NameCheckTest(DatabaseTestCase):
         result, _ = self.refine("Sol Ring", Recognition(None, [ELVES_EN, RING], 0.2))
         self.assertEqual([SOL_RING, LLANOWAR], [entry.oracle_id for entry in result.candidates])
         self.assertEqual(0.2, result.margin)
+
+    def test_a_cut_off_title_that_is_part_of_the_certain_cards_name_confirms_it(self):
+        other = NameMatch(SOL_RING, "en", 1.0)
+        with mock.patch("recognition.ocr.match_name", return_value=other):
+            result, _ = self.refine("von Llanowar", Recognition(None, [ELVES_EN, RING], 0.2))
+            short, _ = self.refine("Elfen", Recognition(None, [ELVES_EN, RING], 0.2))
+        self.assertEqual((LLANOWAR, "de"), (result.candidates[0].oracle_id, result.candidates[0].lang))
+        self.assertEqual(SOL_RING, short.candidates[0].oracle_id)
 
     def test_a_weak_read_does_not_overrule_a_certain_image(self):
         result, _ = self.refine("Sol Rinq x", Recognition(None, [ELVES_EN, RING], 0.2))

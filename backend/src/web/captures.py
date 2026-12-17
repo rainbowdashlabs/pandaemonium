@@ -312,11 +312,12 @@ def candidates(capture_id: str, more: MoreCandidates, request: Request, user: Cu
                session: DatabaseSession) -> list[dict]:
     """
     The next most similar cards for an open review, beyond the ones already offered, so a card the
-    first suggestions missed can still be picked; refused once the review is answered.
+    first suggestions missed can still be picked, each marked `by_name` when its name matched the
+    read name rather than its image; refused once the review is answered.
     """
     try:
         found = more_candidates(session, request.app.state.embedder, settings.captures_dir, user.id, capture_id,
-                                more.exclude, more.limit)
+                                more.exclude, more.limit, settings.ocr_min_similarity)
     except CaptureRejected as rejected:
         raise _rejected(rejected)
-    return [candidate_view(candidate) for candidate in found]
+    return [candidate_view(candidate) | {"by_name": by_name} for candidate, by_name in found]

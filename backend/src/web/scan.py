@@ -79,7 +79,8 @@ def details(recognition: Recognition) -> dict:
     """
     What the recognition of a slot rests on, for the scan page to show: the candidates with their
     similarity, the margin between the first two, and what OCR read on the name line with how sure
-    it was and how closely that matched the card it decided for.
+    it was and how closely that matched the card it decided for, and what it read in the collector
+    line, with whether that decided the printing.
     """
     return {"candidates": [{"name": candidate.name, "printed_name": candidate.printed_name,
                             "set_code": candidate.set_code, "similarity": round(candidate.similarity, 4)}
@@ -87,7 +88,9 @@ def details(recognition: Recognition) -> dict:
             "margin": round(recognition.margin, 4),
             "read_name": recognition.read_name,
             "read_confidence": round(recognition.read_confidence, 4) if recognition.read_confidence is not None else None,
-            "name_similarity": round(recognition.name_similarity, 4) if recognition.name_similarity is not None else None}
+            "name_similarity": round(recognition.name_similarity, 4) if recognition.name_similarity is not None else None,
+            "read_collector": recognition.read_collector,
+            "printing_read": recognition.printing_read}
 
 
 @dataclass
@@ -133,12 +136,12 @@ def query_id(value: str | None) -> int | None:
 
 
 def _keep(session, user_id: int, recognition: Recognition, outcome: str, model: str, template: str | None, slot: int,
-          written: list[Path], **details) -> ScanCapture | None:
-    """Keeps the decision with its card image (see `store_capture`) while captures are switched on."""
+          written: list[Path], frame, **details) -> ScanCapture | None:
+    """Keeps the decision with its card image and the frame around it (see `store_capture`) while captures are switched on."""
     if not settings.captures_enabled:
         return None
     return store_capture(session, settings.captures_dir, user_id, recognition, outcome, model,
-                         template=template, slot=slot if template else None, written=written, **details)
+                         template=template, slot=slot if template else None, written=written, frame=frame, **details)
 
 
 def _book(session, user_id: int, location_id: int | None, deck_id: int | None, best: Candidate,
@@ -195,7 +198,7 @@ def _recognise_slots(session, embedder, frame, scan: SheetScan, names: NameCheck
             recognitions.append(None)
             prints.append(print_)
             searched.append((index, slot))
-    found = recognise_images(session, embedder, [(slot.image, slot.corners) for _, slot in searched], names)
+    found = recognise_images(session, embedder, [(slot.image, slot.corners) for _, slot in searched], names, frame)
     for (index, _), recognition in zip(searched, found):
         recognitions[index] = recognition
     return name, recognitions, prints, current, moving
@@ -249,11 +252,13 @@ def _scan_in_transaction(user_id: int, location_id: int | None, deck_id: int | N
                 best = decision.candidates[0]
                 printing_id = best.printing_id if booking.keep_printing or best.basic_land else None
                 booked = _book(session, user_id, location_id, deck_id, best, printing_id, booking) | {"slot": decision.slot}
-                _keep(session, user_id, seen, COUNTED, embedder.name, template, decision.slot, written, entry_id=booked["entry_id"],
+                _keep(session, user_id, seen, COUNTED, embedder.name, template, decision.slot, written, frame,
+                      entry_id=booked["entry_id"],
                       deck_id=deck_id, foil=booked["foil"], printing_id=booked["printing_id"])
                 added.append(booked)
             else:
-                capture = _keep(session, user_id, seen, OPEN, embedder.name, template, decision.slot, written, deck_id=deck_id)
+                capture = _keep(session, user_id, seen, OPEN, embedder.name, template, decision.slot, written, frame,
+                                deck_id=deck_id)
                 reviews.append({"slot": decision.slot, "review_id": capture.id if capture else str(uuid.uuid4()),
                                 "capture_id": capture.id if capture else None,
                                 "candidates": [candidate_view(candidate) for candidate in decision.candidates]})

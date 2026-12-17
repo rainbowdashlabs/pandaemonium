@@ -131,7 +131,8 @@ class ScanSocketTest(DatabaseTestCase):
         self.assertEqual("Llanowar Elves", details["candidates"][0]["name"])
         self.assertEqual({"name", "printed_name", "set_code", "similarity"}, set(details["candidates"][0]))
         self.assertGreaterEqual(details["margin"], 0)
-        self.assertEqual({"candidates", "margin", "read_name", "read_confidence", "name_similarity"}, set(details))
+        self.assertEqual({"candidates", "margin", "read_name", "read_confidence", "name_similarity", "read_collector",
+                          "printing_read"}, set(details))
 
     def test_the_read_name_books_the_german_printing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -337,8 +338,10 @@ class ScanSocketTest(DatabaseTestCase):
 class DetailsTest(unittest.TestCase):
     def test_details_carry_candidates_margin_and_the_read_name(self):
         recognition = Recognition(corners=None, candidates=[], margin=0.123456, read_name="Llanowar Elves",
-                                  read_confidence=0.912345, name_similarity=1.0)
+                                  read_confidence=0.912345, name_similarity=1.0, read_collector="314/280 C / M19 DE",
+                                  printing_read=True)
         self.assertEqual({"candidates": [], "margin": 0.1235, "read_name": "Llanowar Elves", "read_confidence": 0.9123,
-                          "name_similarity": 1.0}, details(recognition))
+                          "name_similarity": 1.0, "read_collector": "314/280 C / M19 DE", "printing_read": True},
+                         details(recognition))
         self.assertEqual((None, None), tuple(details(Recognition(corners=None, candidates=[], margin=0.0))[key]
                                              for key in ("read_confidence", "name_similarity")))

@@ -25,11 +25,11 @@ Postgres database with the [pgvector](https://github.com/pgvector/pgvector) exte
 | `IMAGE_SYNC_HOURS` | `24` | How often printings without an image embedding are added to the recognition index; `0` switches it off |
 | `EMBEDDING_MODEL` | `Qdrant/Unicom-ViT-B-32` | fastembed image model of the recognition index; another model must also make 512-number vectors, and changing it rebuilds the index, during which scans find few cards |
 | `RECOGNITION_MIN_MARGIN` | `0.05` | How far the best card must lead the second for a scan to count as certain |
-| `OCR_ENABLED` | `true` | Read a card's name line (RapidOCR, on the CPU; its model, a few MB, is downloaded into `MODEL_DIR/rapidocr` once at start, and scanning works without OCR until it is ready) when the image alone is not enough: an uncertain match, or a printing with a twin in another language. A clearly read name decides the card and the printing's language |
-| `OCR_MIN_SIMILARITY` | `0.75` | How closely the read name must match a card name (ignoring case, spaces and punctuation) to decide |
+| `OCR_ENABLED` | `true` | Read a card's name line (RapidOCR on the CPU: a text detector finds the line, a Latin recogniser reads it, umlauts included; the models, about 10 MB, are downloaded into `MODEL_DIR/rapidocr` once at start, and scanning works without OCR until they are ready) when the image alone is not enough: an uncertain match, or a printing with a twin in another language. A clearly read name decides the card and the printing's language |
+| `OCR_MIN_SIMILARITY` | `0.75` | How closely the read name must match a card name (ignoring case, spaces, punctuation and umlauts) to decide |
 | `OCR_STRONG_SIMILARITY` | `0.9` | From this similarity a read title decides the card even against a confident image match (a clearly read name is very likely right) |
 | `COMBOS_ENABLED` | `true` | Show a deck's combos from Commander Spellbook in its analysis (the deck's card names are sent to commanderspellbook.com; answers are kept 24 h per card list, at most one request a second) |
-| `CAPTURES_ENABLED` | `true` | Keep every scan decision (counted cards and review answers) with its straightened card image (JPEG, ~50 KB) under `DATA_DIR/captures`, with how sure the recognition was, so scans can be recognised again later without the cards. The collection's "Scans" page shows them and downloads the labelled ones as a ZIP named after their cards, ready for `evaluate-recognition`; "Alle Scans erneut erkennen" runs the current recognition over all kept images, lists the scans it now sees differently (apply rebooks the copy, or ignore) and the hit rate on cards picked by hand; admins can rescan all users' scans, each user then decides on their own |
+| `CAPTURES_ENABLED` | `true` | Keep every scan decision (counted cards and review answers) with its straightened card image (JPEG, ~50 KB) and the camera picture around the card (~100 KB) under `DATA_DIR/captures`, with how sure the recognition was, so scans can be recognised again later without the cards. The collection's "Scans" page shows them and downloads the labelled ones as a ZIP named after their cards, ready for `evaluate-recognition`; "Alle Scans erneut erkennen" runs the current recognition over all kept images, lists the scans it now sees differently (apply rebooks the copy, or ignore) and the hit rate on cards picked by hand; admins can rescan all users' scans, each user then decides on their own |
 | `RTC_ICE_SERVERS` | `[{"urls": "stun:stun.cloudflare.com:3478"}]` | ICE servers (as the browser's `RTCPeerConnection` takes them, JSON) with which a paired phone sends its live picture straight to the scan page; add a TURN server here for networks where phone and PC cannot reach each other directly. The STUN server sees both public IP addresses, never the picture |
 | `TEXT_SYNC_HOURS` | `24` | How often cards whose rules text is new or changed are added to the builder's text index; `0` switches it off |
 | `TEXT_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | fastembed text model the builder compares rules texts with; another model must make 384-number vectors |
@@ -110,13 +110,21 @@ A phone can film instead of the computer's camera: "Handy koppeln" on the scan p
 (valid 10 minutes) for `/handy/<token>`, which the phone opens without signing in. The phone only
 sends frames for that user and sees slot outlines and counts; the scan page shows the recognised
 cards, review list and undo, and sets where and how cards are booked. Each phone frame checks the
-page's session, and closing the page ends the pairing. Pairings live in the backend process, so run
+page's session. The pairing outlasts the page (opening the scan page again watches it again) and ends
+when the phone page closes, when the page unpairs, or after the phone has been gone for 12 hours. Pairings live in the backend process, so run
 one Uvicorn worker (the image does). The scan page also works on a phone directly, behind HTTPS.
 
 To measure recognition on your own photos, put them into a folder, each named after the card it
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
 `docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and
-what each `RECOGNITION_MIN_MARGIN` would trade off; `--ocr` reads the name line as the app does, and photos may be named after a card's German name too.
+what each `RECOGNITION_MIN_MARGIN` would trade off; `--ocr` reads the name line and the collector line as the app does, and photos may be named after a card's German name too. `--long-side 1920` first scales full-size photos down to what the scan page's camera sends.
+
+`python -m cli evaluate-captures --ocr` measures the same on the kept scan images instead: per
+outcome (counted, picked in a review) how often the image search, the read name line, and both
+together lead to the card the scan was labelled with, and which names were misread. `--user` and
+`--limit` narrow it down. `--surround` takes the camera picture each scan keeps around its card
+(newer scans only) and finds and cuts out the card again, so changes to cutting out are measured
+too.
 
 ### Deck analysis
 

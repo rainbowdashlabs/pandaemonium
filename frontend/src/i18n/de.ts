@@ -161,6 +161,8 @@ export default {
         liveFailed: 'Live-Bild nicht möglich (Netz). Das Scannen läuft trotzdem weiter.',
         more: 'Weitere Treffer',
         similarityHint: 'Wie ähnlich das Kartenbild dieser Karte ist',
+        nameSimilarity: 'Name {percent}',
+        nameSimilarityHint: 'Wie ähnlich der Name dieser Karte dem gelesenen Namen ist',
         slotStatus: {
             empty: 'Leer',
             moving: 'In Bewegung',
@@ -178,6 +180,8 @@ export default {
             margin: 'Abstand zur zweiten Karte: {margin}',
             read: 'OCR: „{name}“, Lesesicherheit {confidence}, passt zu {match}',
             notRead: 'OCR: nichts gelesen',
+            collector: 'Sammlernummer: „{line}“',
+            collectorDecided: 'Sammlernummer: „{line}“, legt den Druck fest',
         },
         title: 'Scannen',
         intro: 'Halte eine Karte nach der anderen vor die Kamera. Jede sicher erkannte Karte kommt mit einem Ton in die Sammlung; eine Karte zählt erst wieder, wenn sie kurz aus dem Bild war. Unsichere Treffer landen zum Auswählen in der Liste.',

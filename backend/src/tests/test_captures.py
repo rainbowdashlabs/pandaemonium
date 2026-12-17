@@ -70,6 +70,9 @@ class CaptureStoreTest(CaptureCase):
         self.assertEqual(LLANOWAR, capture.candidates[0]["oracle_id"])
         image = cv2.imread(str(settings.captures_dir / capture.path))
         self.assertEqual((680, 488), image.shape[:2])
+        around = cv2.imread(str(settings.captures_dir / capture.surround_path))
+        self.assertTrue(capture.surround_path.endswith("-surround.jpg"))
+        self.assertTrue(400 < around.shape[0] <= 720 and 300 < around.shape[1] < 1280)
 
     def test_a_review_is_kept_open_and_labelled_by_the_pick_or_the_dismissal(self):
         with mock.patch.object(settings, "recognition_min_margin", 2.0):
@@ -121,9 +124,10 @@ class CaptureViewTest(CaptureCase):
         self.assertEqual(404, bob.get(f"/api/captures/{capture_id}/image").status_code)
         self.assertEqual(404, bob.delete(f"/api/captures/{capture_id}").status_code)
         bob.close()
-        path = settings.captures_dir / self.captures()[0].path
+        kept = self.captures()[0]
+        path, around = settings.captures_dir / kept.path, settings.captures_dir / kept.surround_path
         self.assertEqual(204, self.alice.delete(f"/api/captures/{capture_id}").status_code)
-        self.assertFalse(path.exists())
+        self.assertFalse(path.exists() or around.exists())
         self.assertEqual([None], [entry["capture_id"] for entry in self.alice.get("/api/collection").json()["entries"]])
 
     def test_old_captures_can_be_deleted_at_once(self):
@@ -297,9 +301,24 @@ class MoreCandidatesTest(CaptureCase):
         self.assertTrue(found)
         self.assertNotIn(offered[0], found)
         self.assertEqual({"oracle_id", "name", "similarity", "printing_id", "set_code", "image_normal", "basic_land",
-                          "printed_name"}, set(more.json()[0]))
+                          "printed_name", "by_name"}, set(more.json()[0]))
+        self.assertFalse(more.json()[0]["by_name"])
         similarities = [card["similarity"] for card in more.json()]
         self.assertEqual(sorted(similarities, reverse=True), similarities)
+
+    def test_cards_named_like_the_read_name_come_first(self):
+        review = self.review()
+        capture = self.session.get(ScanCapture, review["capture_id"])
+        capture.read_name = "Sol Rin"
+        self.session.commit()
+        more = self.alice.post(f"/api/captures/{review['capture_id']}/candidates", json={"exclude": [], "limit": 3}).json()
+        self.assertEqual((SOL_RING, True), (more[0]["oracle_id"], more[0]["by_name"]))
+        self.assertGreater(more[0]["similarity"], 0.75)
+        self.assertFalse(more[-1]["by_name"])
+        self.assertEqual(len({card["oracle_id"] for card in more}), len(more))
+        again = self.alice.post(f"/api/captures/{review['capture_id']}/candidates",
+                                json={"exclude": [SOL_RING], "limit": 3}).json()
+        self.assertNotIn(SOL_RING, [card["oracle_id"] for card in again])
 
     def test_only_open_own_reviews(self):
         review = self.review()

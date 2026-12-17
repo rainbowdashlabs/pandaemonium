@@ -1,4 +1,6 @@
 import re
+
+import cv2
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +31,9 @@ class Evaluation:
     misses: list[tuple[str, str]] = field(default_factory=list)
     margins: list[tuple[float, bool]] = field(default_factory=list)
     ocr: bool = False
+    collector_read: int = 0
+    printing_read: int = 0
+    printing_read_right: int = 0
 
     def threshold_table(self) -> list[tuple[float, float, float]]:
         """Per threshold: the share of photos taken as certain, and the share of those that were wrong."""
@@ -45,12 +50,15 @@ def label_of(path: Path) -> str:
     return COPY_SUFFIX.sub("", path.stem).strip()
 
 
-def evaluate(session: Session, embedder: Embedder, folder: Path, names: NameCheck | None = None) -> Evaluation:
+def evaluate(session: Session, embedder: Embedder, folder: Path, names: NameCheck | None = None,
+             long_side: int | None = None) -> Evaluation:
     """
     Recognises every photo in `folder`, whose file names are the names of the cards they show, and
     compares the result with that name. Names compare without case; a double-faced card's front
     face name and printed names (German ones, say) count. With `names` the name line is read as in
-    the app, to compare recognition with and without it.
+    the app, to compare recognition with and without it, the collector line included. With
+    `long_side` each photo is first scaled down to that many pixels on its long side and compressed
+    as a camera frame is, so photos taken at full resolution measure what the scan page would see.
     """
     result = Evaluation(ocr=names is not None)
     for path in sorted(folder.iterdir()):
@@ -71,7 +79,13 @@ def evaluate(session: Session, embedder: Embedder, folder: Path, names: NameChec
         if frame is None:
             result.unreadable.append(path.name)
             continue
+        if long_side is not None:
+            frame = camera_frame(frame, long_side)
         recognition = recognise(session, embedder, frame, names)
+        result.collector_read += recognition.read_collector is not None
+        if recognition.printing_read:
+            result.printing_read += 1
+            result.printing_read_right += recognition.candidates[0].oracle_id == expected
         if not recognition.candidates:
             result.misses.append((path.name, "—"))
             continue
@@ -86,6 +100,14 @@ def evaluate(session: Session, embedder: Embedder, folder: Path, names: NameChec
     return result
 
 
+def camera_frame(photo, long_side: int):
+    """The photo as the scan page would send it: at most `long_side` pixels on its long side, as a JPEG of quality 80."""
+    scale = long_side / max(photo.shape[:2])
+    if scale < 1:
+        photo = cv2.resize(photo, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    return cv2.imdecode(cv2.imencode(".jpg", photo, [cv2.IMWRITE_JPEG_QUALITY, 80])[1], cv2.IMREAD_COLOR)
+
+
 def report(evaluation: Evaluation) -> str:
     """The evaluation as text for the terminal."""
     checked = max(1, evaluation.photos - len(evaluation.unknown_labels) - len(evaluation.unreadable))
@@ -94,6 +116,9 @@ def report(evaluation: Evaluation) -> str:
         f"name line read: {'yes' if evaluation.ocr else 'no'}",
         f"Top 1: {evaluation.top1 / checked:.1%}   Top 3: {evaluation.top3 / checked:.1%}",
     ]
+    if evaluation.ocr:
+        lines.append(f"Collector line read: {evaluation.collector_read}, printing decided by it: "
+                     f"{evaluation.printing_read} ({evaluation.printing_read_right} of the right card)")
     if evaluation.unknown_labels:
         lines.append(f"File names matching no card: {', '.join(evaluation.unknown_labels)}")
     if evaluation.unreadable:

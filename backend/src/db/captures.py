@@ -13,7 +13,8 @@ class ScanCapture(Base):
     booked (or picked or turned down in the review list), how sure the recognition was (best
     similarity, margin to the second card, the name OCR read and how surely, how closely it matched),
     the three best candidates, where on a sheet the card lay and which model saw it. `path` is the
-    image file, relative to the data folder. The links to the collection entry and the deck are
+    image file, relative to the data folder; `surround_path`, where there is one, the camera picture
+    around the card before it was cut out, so cutting out can be measured again. The links to the collection entry and the deck are
     cleared when those go; the capture stays. `outcome` is counted, picked, dismissed or open (a
     review not answered yet). A rescan stores what the current recognition sees in the `rescan_`
     fields and whether that differs.
@@ -25,6 +26,7 @@ class ScanCapture(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     path: Mapped[str] = mapped_column(Text)
+    surround_path: Mapped[str | None] = mapped_column(Text)
     outcome: Mapped[str] = mapped_column(String(16))
     oracle_id: Mapped[str | None] = mapped_column(ForeignKey("card.oracle_id", ondelete="SET NULL"))
     printing_id: Mapped[str | None] = mapped_column(ForeignKey("printing.scryfall_id", ondelete="SET NULL"))

@@ -10,6 +10,12 @@ CARD_HEIGHT = 680
 MIN_AREA_SHARE = 0.05
 RATIO_RANGE = (0.6, 0.85)
 MAX_SIDE = 4096
+SURROUND = 0.2
+INNER_AREA = (0.7, 0.97)
+INNER_RATIO = (0.66, 0.78)
+INNER_CORNER_REACH = 0.12
+BORDER_DARKNESS = 70
+BORDER_BAND = 0.03
 
 
 @dataclass(frozen=True)
@@ -69,6 +75,88 @@ def find_card(frame: np.ndarray) -> DetectedCard | None:
         image = cv2.warpPerspective(frame, cv2.getPerspectiveTransform(corners, target), (CARD_WIDTH, CARD_HEIGHT))
         return DetectedCard(image=image, corners=[(float(x), float(y)) for x, y in corners])
     return None
+
+
+def _inner_card(card: np.ndarray) -> np.ndarray | None:
+    """
+    The corners of the largest card-shaped quadrilateral (INNER_RATIO) inside a straightened card
+    image that takes INNER_AREA of it and whose every corner lies within INNER_CORNER_REACH of the
+    image's matching corner, so it is the card itself, upright in the image, not a frame inside it.
+    """
+    gray = cv2.GaussianBlur(cv2.cvtColor(card, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+    edges = cv2.dilate(cv2.Canny(gray, 30, 120), np.ones((3, 3), np.uint8), iterations=1)
+    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    area = card.shape[0] * card.shape[1]
+    image_corners = np.float32([[0, 0], [card.shape[1], 0], [card.shape[1], card.shape[0]], [0, card.shape[0]]])
+    best, best_area = None, 0.0
+    for contour in contours:
+        corners = _quadrilateral(contour)
+        if corners is None:
+            continue
+        share = cv2.contourArea(corners) / area
+        if not INNER_AREA[0] <= share <= INNER_AREA[1] or share <= best_area:
+            continue
+        width = np.linalg.norm(corners[1] - corners[0])
+        height = np.linalg.norm(corners[3] - corners[0])
+        if not INNER_RATIO[0] < width / max(height, 1.0) < INNER_RATIO[1]:
+            continue
+        reach = np.abs(corners - image_corners) / np.float32([card.shape[1], card.shape[0]])
+        if reach.max() > INNER_CORNER_REACH:
+            continue
+        best, best_area = corners, share
+    return best
+
+
+def _band_brightness(card: np.ndarray, mask: np.ndarray, outward: bool) -> float | None:
+    """The median brightness of the BORDER_BAND wide band just outside (or just inside) the masked area; None for an empty band."""
+    steps = max(2, int(card.shape[1] * BORDER_BAND))
+    kernel = np.ones((3, 3), np.uint8)
+    band = cv2.dilate(mask, kernel, iterations=steps) & ~mask if outward else mask & ~cv2.erode(mask, kernel, iterations=steps)
+    values = cv2.cvtColor(card, cv2.COLOR_BGR2HSV)[band > 0]
+    return float(np.median(values[:, 2])) if values.size else None
+
+
+def _card_edge(card: np.ndarray, corners: np.ndarray) -> bool:
+    """
+    Whether the corners trace a card's own edge inside something else: a dark border runs just
+    inside them and something brighter (a sleeve, the table) just outside. A frame line inside a
+    card cut right already has the art or a light frame inside it, or the dark border outside.
+    """
+    mask = np.zeros(card.shape[:2], np.uint8)
+    cv2.fillConvexPoly(mask, corners.astype(np.int32), 255)
+    inside, outside = _band_brightness(card, mask, False), _band_brightness(card, mask, True)
+    return inside is not None and outside is not None and inside < BORDER_DARKNESS <= outside
+
+
+def tighten(card: np.ndarray) -> np.ndarray:
+    """
+    A straightened card image cut again at the card's own edge when sleeve or table was cut out
+    with it: the largest card-shaped quadrilateral inside (see `_inner_card`) is taken when it
+    traces the card's dark border with something brighter around it (`_card_edge`). Cards with a
+    light border, and cards in dark sleeves, stay as they are. Returns the image unchanged otherwise.
+    """
+    corners = _inner_card(card)
+    if corners is None or not _card_edge(card, corners):
+        return card
+    target = np.float32([[0, 0], [CARD_WIDTH, 0], [CARD_WIDTH, CARD_HEIGHT], [0, CARD_HEIGHT]])
+    return cv2.warpPerspective(card, cv2.getPerspectiveTransform(corners, target), (CARD_WIDTH, CARD_HEIGHT))
+
+
+def surrounding(frame: np.ndarray, corners: list[tuple[float, float]], share: float = SURROUND) -> np.ndarray | None:
+    """
+    The part of the frame around a card: the box of its corners widened by `share` of its size on
+    every side, within the frame, so sleeve, table and edges stay in view. None for an empty box.
+    """
+    points = np.float32(corners)
+    left, top = points.min(axis=0)
+    right, bottom = points.max(axis=0)
+    pad_x, pad_y = (right - left) * share, (bottom - top) * share
+    height, width = frame.shape[:2]
+    x0, y0 = max(0, int(left - pad_x)), max(0, int(top - pad_y))
+    x1, y1 = min(width, int(right + pad_x) + 1), min(height, int(bottom + pad_y) + 1)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    return frame[y0:y1, x0:x1]
 
 
 def guide_crop(frame: np.ndarray) -> np.ndarray:

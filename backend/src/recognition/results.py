@@ -34,7 +34,9 @@ class Recognition:
     small margin marks an uncertain result. `image` is the straightened card image that was
     searched (turned the way that matched); `read_name` the name OCR read on it, where it read one,
     `read_confidence` how sure the reader was (0 to 1) and `name_similarity` how closely the read
-    name matched the card it decided for (0 to 1), where it decided.
+    name matched the card it decided for (0 to 1), where it decided. `read_collector` is what OCR
+    read in the collector line (set code, number, language), where it read anything there, and
+    `printing_read` whether the first candidate's printing was decided by it.
     """
 
     corners: list[tuple[float, float]] | None
@@ -44,3 +46,5 @@ class Recognition:
     read_name: str | None = None
     read_confidence: float | None = None
     name_similarity: float | None = None
+    read_collector: str | None = None
+    printing_read: bool = False

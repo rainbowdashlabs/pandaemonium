@@ -1,6 +1,8 @@
 import io
 import tempfile
 import unittest
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 import cv2
@@ -9,9 +11,11 @@ from PIL import Image
 from sqlalchemy import select, update
 
 import main
+from db.captures import ScanCapture
 from db.cards import Printing
 from db.engine import SessionFactory
-from recognition.detection import CARD_HEIGHT, CARD_WIDTH, decode_image, find_card, guide_crop
+from recognition.detection import CARD_HEIGHT, CARD_WIDTH, decode_image, find_card, guide_crop, surrounding, tighten
+from recognition.capture_evaluation import evaluate_captures, report_captures
 from recognition.evaluation import evaluate, report
 from recognition.index import build_index, missing_embeddings, small_image_url
 from recognition.ocr import NameCheck
@@ -55,6 +59,34 @@ class DetectionTest(unittest.TestCase):
         found = find_card(photographed(card_image(1), angle=45))
         self.assertIsNotNone(found)
         self.assertEqual(4, len({(round(x), round(y)) for x, y in found.corners}))
+
+    def sleeved(self, card: np.ndarray, share: float = 0.06) -> np.ndarray:
+        """The card cut out with a blue sleeve edge around it, scaled back to card size, as a loose crop looks."""
+        pad_x, pad_y = int(CARD_WIDTH * share), int(CARD_HEIGHT * share)
+        sleeve = cv2.copyMakeBorder(card, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=(200, 120, 30))
+        return cv2.resize(sleeve, (CARD_WIDTH, CARD_HEIGHT))
+
+    def test_a_card_cut_out_with_its_sleeve_is_cut_again_at_its_own_edge(self):
+        card = card_image(1)
+        loose = self.sleeved(card)
+        self.assertGreater(self.difference(loose, card), 20)
+        self.assertLess(self.difference(tighten(loose), card), 12)
+
+    def test_a_card_cut_out_right_stays_as_it_is(self):
+        card = card_image(1)
+        self.assertIs(card, tighten(card))
+        plain = np.full((CARD_HEIGHT, CARD_WIDTH, 3), 128, np.uint8)
+        self.assertIs(plain, tighten(plain))
+        white_bordered = np.full((CARD_HEIGHT, CARD_WIDTH, 3), 235, np.uint8)
+        white_bordered[30:-30, 25:-25] = card_image(2)[30:-30, 25:-25]
+        cv2.rectangle(white_bordered, (25, 30), (CARD_WIDTH - 26, CARD_HEIGHT - 31), (20, 20, 20), 3)
+        self.assertIs(white_bordered, tighten(white_bordered))
+
+    def test_the_surroundings_widen_the_corners_box_within_the_frame(self):
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        self.assertEqual((561, 281), surrounding(frame, [(100, 100), (300, 100), (300, 500), (100, 500)]).shape[:2])
+        self.assertEqual((601, 301), surrounding(frame, [(0, 0), (250, 0), (250, 500), (0, 500)]).shape[:2])
+        self.assertIsNone(surrounding(frame, [(5, 5), (5, 5), (5, 5), (5, 5)]))
 
     def test_guide_crop_fits_landscape_and_portrait_frames(self):
         for shape in ((720, 1280, 3), (1280, 720, 3)):
@@ -203,6 +235,61 @@ class EvaluationTest(IndexedCase):
                 evaluation = evaluate(session, self.embedder, folder, NameCheck(FakeReader("Sol Ring"), 2.0, 0.75))
         self.assertEqual(1, evaluation.top1)
         self.assertIn("name line read: yes", report(evaluation))
+
+
+class CaptureEvaluationTest(IndexedCase):
+    def keep(self, root: Path, user_id: int, outcome: str, oracle_id: str, image, around=None) -> None:
+        capture_id = str(uuid.uuid4())
+        if image is not None:
+            cv2.imwrite(str(root / f"{capture_id}.jpg"), image)
+        if around is not None:
+            cv2.imwrite(str(root / f"{capture_id}-surround.jpg"), around)
+        with SessionFactory.begin() as session:
+            session.add(ScanCapture(id=capture_id, user_id=user_id, captured_at=datetime.now(UTC), path=f"{capture_id}.jpg",
+                                    surround_path=f"{capture_id}-surround.jpg" if around is not None else None,
+                                    outcome=outcome, oracle_id=oracle_id, candidates=[], model="fake-model"))
+
+    def test_cutting_out_is_measured_again_on_the_kept_surroundings(self):
+        self.build()
+        alice = make_user("alice")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.keep(root, alice, "counted", LLANOWAR, card_image(IMAGE_SEEDS["m19"]),
+                      photographed(card_image(IMAGE_SEEDS["m19"])))
+            self.keep(root, alice, "picked", DELVER, card_image(IMAGE_SEEDS["isd"]))
+            with SessionFactory() as session:
+                evaluation = evaluate_captures(session, root, self.embedder, None, 0.05, 0.75, 0.9, surround=True)
+        self.assertEqual(1, evaluation.captures)
+        self.assertEqual((1, 1), (evaluation.groups["all"].image.tried, evaluation.groups["all"].image.hits))
+        self.assertIn("cut out again from the surroundings: yes", report_captures(evaluation))
+
+    def test_scores_image_and_name_per_outcome_on_kept_images(self):
+        self.build()
+        alice = make_user("alice")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.keep(root, alice, "counted", LLANOWAR, card_image(IMAGE_SEEDS["m19"]))
+            self.keep(root, alice, "picked", DELVER, card_image(IMAGE_SEEDS["isd"]))
+            self.keep(root, alice, "picked", LLANOWAR, card_image(IMAGE_SEEDS["isd"]))
+            self.keep(root, alice, "picked", DELVER, None)
+            self.keep(root, alice, "dismissed", LLANOWAR, card_image(IMAGE_SEEDS["m19"]))
+            with SessionFactory() as session:
+                plain = evaluate_captures(session, root, self.embedder, None, 0.05, 0.75, 0.9)
+                read = evaluate_captures(session, root, self.embedder, FakeReader("Llanowar Elves"), 0.05, 0.75, 0.9)
+                other = evaluate_captures(session, root, self.embedder, None, 0.05, 0.75, 0.9, user_id=alice + 1)
+        self.assertEqual((4, 1), (plain.captures, plain.unreadable))
+        everything, picked = plain.groups["all"], plain.groups["picked"]
+        self.assertEqual((3, 2), (everything.image.tried, everything.image.hits))
+        self.assertEqual((2, 1), (picked.image.tried, picked.image.hits))
+        self.assertEqual(0, everything.name_read.tried)
+        self.assertNotIn("name read", report_captures(plain))
+        self.assertEqual((3, 2), (read.groups["all"].name_read.tried, read.groups["all"].name_read.hits))
+        self.assertEqual(2, read.groups["all"].name_found.hits)
+        self.assertEqual([("picked", "Llanowar Elves", "Delver of Secrets // Insectile Aberration")], read.misreads)
+        self.assertEqual(1, read.groups["picked"].combined.hits)
+        self.assertIn("name alone finds the card", report_captures(read))
+        self.assertIn("Misread names (1", report_captures(read))
+        self.assertEqual(0, other.captures)
 
 
 class RecognitionApiTest(DatabaseTestCase):
