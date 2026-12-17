@@ -195,6 +195,23 @@ class ScanSocketTest(DatabaseTestCase):
         added = [[card["card"]["oracle_id"] for card in message["added"]] for message in messages]
         self.assertEqual([[], [], [LLANOWAR], [], [], [], [], [], [], [DELVER]], added)
 
+    def test_cards_taken_off_a_stack_count_one_by_one(self):
+        def grid_frame(image) -> bytes:
+            sheet = render_sheet(GRID, {0: image})
+            return cv2.imencode(".jpg", photograph_sheet(sheet, size=(1600, 900), tilt=0.03))[1].tobytes()
+
+        rng = np.random.default_rng(5)
+        hand = rng.integers(60, 200, (680, 488, 3), dtype=np.uint8)
+        elves, reaching = grid_frame(card_image(IMAGE_SEEDS["m19"])), grid_frame(hand)
+        frames = [elves] * 4 + [reaching] + [elves] * 4
+        with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
+            added = 0
+            for frame in frames:
+                socket.send_bytes(frame)
+                added += len(socket.receive_json()["added"])
+        self.assertEqual(2, added)
+        self.assertEqual(2, self.alice.get("/api/collection").json()["entries"][0]["quantity"])
+
     def test_setup_mode_answers_with_checks_and_adds_nothing(self):
         frame = cv2.imencode(".jpg", photograph_sheet(render_sheet(GRID, {}), size=(1600, 900), tilt=0.03))[1].tobytes()
         with self.alice.websocket_connect("/api/scan?mode=setup", headers=ORIGIN) as socket:

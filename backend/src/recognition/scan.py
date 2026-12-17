@@ -55,6 +55,11 @@ class ScanTracker:
         """The card counted last, while it has not left the frame since."""
         return self._counted
 
+    def release(self) -> None:
+        """Treats the counted card as gone, so the next card counts even if it is the same card."""
+        self._counted = None
+        self._absent = 0
+
     def observe(self, recognition: Recognition) -> ScanOutcome:
         """Takes the recognition of the next frame and returns what, if anything, it decides."""
         top = recognition.candidates[0].oracle_id if recognition.candidates else None
@@ -113,6 +118,7 @@ class SlotView:
 
 FINGERPRINT_SIZE = (16, 22)
 SAME_SLOT_DIFFERENCE = 10.0
+CHANGED_SLOT_DIFFERENCE = 25.0
 LOST_SHEET_FRAMES = 10
 
 
@@ -129,19 +135,26 @@ class _Slots:
         self.trackers = [ScanTracker(min_margin, gone_frames=gone_frames) for _ in range(count)]
         self.last: list[Recognition | None] = [None] * count
         self.prints: list[np.ndarray | None] = [None] * count
+        self.decided: list[np.ndarray | None] = [None] * count
         self.kinds = [SlotStatus.SEEN] * count
 
     def observe(self, recognitions: list[Recognition],
                 prints: list[np.ndarray | None]) -> tuple[list[SlotView], list[SlotDecision]]:
         views, decisions = [], []
         for slot, (tracker, recognition) in enumerate(zip(self.trackers, recognitions)):
+            decided = self.decided[slot]
+            if tracker.counted is not None and decided is not None and prints[slot] is not None \
+                    and float(np.abs(decided - prints[slot]).mean()) >= CHANGED_SLOT_DIFFERENCE:
+                tracker.release()
+                self.decided[slot] = None
             outcome = tracker.observe(recognition)
             if outcome.event != ScanEvent.NONE:
                 decisions.append(SlotDecision(slot, outcome.event, outcome.candidates))
                 self.kinds[slot] = SlotStatus.COUNTED if outcome.event == ScanEvent.ACCEPTED else SlotStatus.REVIEW
+                self.decided[slot] = prints[slot] if prints[slot] is not None else self.prints[slot]
             views.append(SlotView(recognition, self._status(slot, tracker, recognition)))
             if not recognition.candidates:
-                self.last[slot], self.prints[slot] = None, None
+                self.last[slot], self.prints[slot], self.decided[slot] = None, None, None
             elif prints[slot] is not None:
                 self.last[slot], self.prints[slot] = recognition, prints[slot]
         return views, decisions
@@ -166,6 +179,12 @@ class SheetScan:
     returns the last recognition only if the mean grey difference stays below
     SAME_SLOT_DIFFERENCE. A hand reaching in or a swapped card changes the thumbnail, so the slot
     is searched again.
+
+    Cards can be scanned off a stack: once a slot looks clearly different (by
+    CHANGED_SLOT_DIFFERENCE) from when its card was decided, a hand took the top card or put a new
+    one down, so the decided card counts as gone and the next card counts once it lies still, even
+    the same card again. A hand that only rests on a card a moment counts it twice; the scan page's
+    undo takes that back.
 
     A sheet lost for a few frames (markers covered by a hand, motion blur) keeps its slots' state:
     while a sheet was seen within LOST_SHEET_FRAMES frames, `sheet_recent` is true and such frames

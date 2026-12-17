@@ -123,6 +123,22 @@ class SheetScanTest(unittest.TestCase):
         events = [[decision.event.value for decision in scan.observe("single", frame, [None])[1]] for frame in frames]
         self.assertEqual([[], [], ["accepted"], [], [], [], ["accepted"]], events)
 
+    def test_a_stack_counts_each_card_even_the_same_one_again(self):
+        scan = SheetScan(min_margin=0.05)
+        top, hand, next_card = (np.full((22, 16), value, np.float32) for value in (120, 40, 124))
+        frames = ([(seen("a"), top)] * 3 + [(seen("a"), None)] * 2 + [(seen("hand", margin=0.01), hand)]
+                  + [(seen("a"), next_card)] * 3 + [(seen("a"), None)] * 2)
+        events = [[decision.event.value for decision in scan.observe("single", [recognition], [print_])[1]]
+                  for recognition, print_ in frames]
+        self.assertEqual([[], [], ["accepted"], [], [], [], [], [], ["accepted"], [], []], events)
+
+    def test_small_changes_of_a_lying_card_do_not_count_it_again(self):
+        scan = SheetScan(min_margin=0.05)
+        card, drifted = np.full((22, 16), 120, np.float32), np.full((22, 16), 135, np.float32)
+        frames = [(card,)] * 3 + [(drifted,)] * 4
+        events = [scan.observe("single", [seen("a")], [print_])[1] for print_, in frames]
+        self.assertEqual(1, sum(len(found) for found in events))
+
     def test_a_sheet_lost_for_a_moment_keeps_its_counted_cards(self):
         scan = SheetScan(min_margin=0.05)
         for _ in range(3):
