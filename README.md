@@ -110,13 +110,15 @@ A phone can film instead of the computer's camera: "Handy koppeln" on the scan p
 (valid 10 minutes) for `/handy/<token>`, which the phone opens without signing in. The phone only
 sends frames for that user and sees slot outlines and counts; the scan page shows the recognised
 cards, review list and undo, and sets where and how cards are booked. Each phone frame checks the
-page's session, and closing the page ends the pairing. Pairings live in the backend process, so run
+page's session. The pairing outlasts the page (opening the scan page again watches it again) and ends
+when the phone page closes, when the page unpairs, or after the phone has been gone for 12 hours. Pairings live in the backend process, so run
 one Uvicorn worker (the image does). The scan page also works on a phone directly, behind HTTPS.
 
 To measure recognition on your own photos, put them into a folder, each named after the card it
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
 `docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and
 what each `RECOGNITION_MIN_MARGIN` would trade off; `--ocr` reads the name line as the app does, and photos may be named after a card's German name too.
+
 
 ### Deck analysis
 
