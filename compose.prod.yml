@@ -1,0 +1,52 @@
+services:
+  pandaemonium-db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pandaemonium
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+      POSTGRES_DB: pandaemonium
+    volumes:
+      - pandaemonium-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pandaemonium -d pandaemonium"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - internal
+
+  pandaemonium:
+    image: "ghcr.io/rainbowdashlabs/pandaemonium:latest"
+    restart: unless-stopped
+    depends_on:
+      pandaemonium-db:
+        condition: service_healthy
+    labels:
+      traefik.enable: true
+      traefik.docker.network: "${PROXY_NETWORK:-proxy}"
+      traefik.http.routers.pandaemonium.rule: "Host(`${PANDAEMONIUM_HOST:?set PANDAEMONIUM_HOST to the public host name}`)"
+      traefik.http.routers.pandaemonium.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.pandaemonium.tls: true
+      traefik.http.routers.pandaemonium.tls.certresolver: "${TRAEFIK_CERT_RESOLVER:-letsencrypt}"
+      traefik.http.routers.pandaemonium.observability.accessLogs: false
+      traefik.http.services.pandaemonium.loadbalancer.server.port: 8000
+    environment:
+      DATABASE_URL: "postgresql+psycopg://pandaemonium:${POSTGRES_PASSWORD}@pandaemonium-db:5432/pandaemonium"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+    volumes:
+      - pandaemonium-data:/data
+    networks:
+      - internal
+      - proxy
+
+volumes:
+  pandaemonium-db:
+  pandaemonium-data:
+
+networks:
+  internal:
+  proxy:
+    name: "${PROXY_NETWORK:-proxy}"
+    external: true

@@ -1,0 +1,86 @@
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from db.cards import Card, Printing, PrintingEmbedding
+from recognition.detection import find_card, guide_crop
+from recognition.embedding import Embedder
+
+NEIGHBOURS = 200
+CARDS = 3
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A card the image may show, with the most similar of its printings."""
+
+    oracle_id: str
+    name: str
+    similarity: float
+    printing_id: str
+    set_code: str
+    collector_number: str
+    image_normal: str | None
+
+
+@dataclass(frozen=True)
+class Recognition:
+    """
+    What a frame shows: the card's corners in the frame if its edges were found, and up to three
+    candidates, best first. `margin` is how much more similar the best card is than the second; a
+    small margin marks an uncertain result.
+    """
+
+    corners: list[tuple[float, float]] | None
+    candidates: list[Candidate]
+    margin: float
+
+
+def nearest_cards(session: Session, vector: list[float], model: str) -> tuple[list[Candidate], float]:
+    """
+    Up to CARDS cards whose printings look most like the vector, one entry per card with its most
+    similar printing, best first, and the margin of the best one. The search walks NEIGHBOURS
+    printings, so a card with dozens of printings does not crowd out the others; if it still does,
+    the margin is taken against the least similar printing seen, a lower bound of the true margin.
+    """
+    session.execute(text(f"SET LOCAL hnsw.ef_search = {NEIGHBOURS}"))
+    distance = PrintingEmbedding.embedding.cosine_distance(vector)
+    rows = session.execute(
+        select(Printing.scryfall_id, Printing.oracle_id, Printing.set_code, Printing.collector_number,
+               Printing.image_normal, Card.name, distance)
+        .select_from(PrintingEmbedding)
+        .join(Printing, Printing.scryfall_id == PrintingEmbedding.scryfall_id)
+        .join(Card, Card.oracle_id == Printing.oracle_id)
+        .where(PrintingEmbedding.model == model)
+        .order_by(distance).limit(NEIGHBOURS)).all()
+    candidates: dict[str, Candidate] = {}
+    for scryfall_id, oracle_id, set_code, number, image, name, cosine_distance in rows:
+        if oracle_id not in candidates:
+            candidates[oracle_id] = Candidate(oracle_id=oracle_id, name=name, similarity=1 - float(cosine_distance),
+                                              printing_id=scryfall_id, set_code=set_code, collector_number=number,
+                                              image_normal=image)
+            if len(candidates) == CARDS:
+                break
+    found = list(candidates.values())
+    if not found:
+        return [], 0.0
+    second = found[1].similarity if len(found) > 1 else 1 - float(rows[-1][-1])
+    return found, found[0].similarity - second
+
+
+def recognise(session: Session, embedder: Embedder, frame: np.ndarray) -> Recognition:
+    """
+    Finds the card in a camera frame (or takes the guide frame's centre when no edge stands out),
+    and looks up the most similar cards for the straightened image and for it turned upside down,
+    since the straightened image of a sideways or upside-down card may be the wrong way round; the
+    way round whose best card is more similar wins.
+    """
+    detected = find_card(frame)
+    image = detected.image if detected else guide_crop(frame)
+    vectors = embedder.embed([image, cv2.rotate(image, cv2.ROTATE_180)])
+    results = [nearest_cards(session, vector, embedder.name) for vector in vectors]
+    candidates, margin = max(results, key=lambda result: result[0][0].similarity if result[0] else -1.0)
+    return Recognition(corners=detected.corners if detected else None, candidates=candidates, margin=margin)

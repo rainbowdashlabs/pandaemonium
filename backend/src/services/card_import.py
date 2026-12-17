@@ -1,0 +1,187 @@
+import gzip
+import json
+from collections.abc import Iterable, Iterator
+from datetime import UTC, date, datetime
+from itertools import islice
+from pathlib import Path
+
+import ijson
+from sqlalchemy import and_, delete, exists, func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from db.cards import Card, Printing
+from db.collection import CollectionEntry
+from db.decks import DeckCard
+
+SKIPPED_LAYOUTS = frozenset({
+    "token", "double_faced_token", "emblem", "art_series", "planar", "scheme", "vanguard", "augment", "host",
+})
+BATCH = 1000
+MIN_SHARE = 0.9
+
+
+class ImplausibleImport(RuntimeError):
+    """An import holds far fewer rows than the table, which points at a broken file rather than at removed cards."""
+
+
+def _check_plausible(session: Session, table, imported: int, min_share: float) -> None:
+    """Refuses an import that holds nothing or less than `min_share` of the rows already there, before anything is deleted."""
+    existing = session.scalar(select(func.count()).select_from(table))
+    if imported == 0 or imported < existing * min_share:
+        raise ImplausibleImport(f"{table.name}: {imported} rows imported, {existing} present")
+
+
+def _oracle_id(card: dict) -> str | None:
+    return card.get("oracle_id") or (card.get("card_faces") or [{}])[0].get("oracle_id")
+
+
+def _faces(card: dict) -> list[dict]:
+    return card.get("card_faces") or [card]
+
+
+def _joined(card: dict, field: str, separator: str) -> str:
+    if card.get(field):
+        return card[field]
+    return separator.join(face.get(field, "") for face in _faces(card) if face.get(field))
+
+
+def _image(card: dict, size: str) -> str | None:
+    images = card.get("image_uris") or (_faces(card)[0].get("image_uris") or {})
+    return images.get(size)
+
+
+def _colors(card: dict) -> list[str]:
+    if card.get("colors") is not None:
+        return list(card["colors"])
+    return sorted({color for face in _faces(card) for color in face.get("colors", [])})
+
+
+def _is_card_object(card: dict) -> bool:
+    return card.get("layout") not in SKIPPED_LAYOUTS and _oracle_id(card) is not None
+
+
+def is_playable(card: dict) -> bool:
+    """
+    Whether the oracle entry is a card one can put in a deck: not a token, emblem or art card, with
+    an oracle id of its own (reversible cards borrow those of their faces), and part of at least one
+    format, if only as banned. Playtest, tutorial and joke cards are in none.
+    """
+    if not _is_card_object(card) or not card.get("oracle_id"):
+        return False
+    return any(status != "not_legal" for status in card.get("legalities", {}).values())
+
+
+def card_row(card: dict, now: datetime) -> dict:
+    """The `card` row of an oracle card from Scryfall's bulk data."""
+    return {
+        "oracle_id": _oracle_id(card),
+        "name": card["name"],
+        "layout": card.get("layout", "normal"),
+        "mana_cost": _joined(card, "mana_cost", " // "),
+        "mana_value": float(card.get("cmc") or 0),
+        "type_line": card.get("type_line") or _joined(card, "type_line", " // "),
+        "oracle_text": _joined(card, "oracle_text", "\n//\n"),
+        "colors": _colors(card),
+        "color_identity": list(card.get("color_identity", [])),
+        "keywords": list(card.get("keywords", [])),
+        "produced_mana": [mana for mana in card.get("produced_mana", []) if len(mana) == 1],
+        "legalities": dict(card.get("legalities", {})),
+        "edhrec_rank": card.get("edhrec_rank"),
+        "image_normal": _image(card, "normal"),
+        "image_art_crop": _image(card, "art_crop"),
+        "updated_at": now,
+    }
+
+
+def printing_row(card: dict, now: datetime) -> dict:
+    """The `printing` row of one printing from Scryfall's bulk data."""
+    released = card.get("released_at")
+    return {
+        "scryfall_id": card["id"],
+        "oracle_id": _oracle_id(card),
+        "set_code": card.get("set", ""),
+        "set_name": card.get("set_name", ""),
+        "collector_number": card.get("collector_number", ""),
+        "lang": card.get("lang", "en"),
+        "released_at": date.fromisoformat(released) if released else None,
+        "image_normal": _image(card, "normal"),
+        "image_art_crop": _image(card, "art_crop"),
+        "updated_at": now,
+    }
+
+
+def read_bulk(path: Path) -> Iterator[dict]:
+    """
+    The entries of a Scryfall bulk file, one at a time, without loading the whole file: gzipped JSON
+    lines (`.jsonl.gz`) or a JSON array.
+    """
+    if path.name.endswith(".jsonl.gz"):
+        with gzip.open(path, "rt", encoding="utf-8") as lines:
+            for line in lines:
+                if line.strip():
+                    yield json.loads(line)
+        return
+    with path.open("rb") as file:
+        yield from ijson.items(file, "item", use_float=True)
+
+
+def unreferenced():
+    """The condition that no collection and no deck holds the card, so deleting it loses nobody's data."""
+    return and_(~exists().where(CollectionEntry.oracle_id == Card.oracle_id),
+                ~exists().where(DeckCard.oracle_id == Card.oracle_id))
+
+
+def _batches(rows: Iterable[dict]) -> Iterator[list[dict]]:
+    iterator = iter(rows)
+    while batch := list(islice(iterator, BATCH)):
+        yield batch
+
+
+def _upsert(session: Session, table, rows: Iterable[dict], key: str) -> int:
+    """Upserts in batches; a key twice in one batch keeps its last row, since Postgres refuses to update a row twice in one statement."""
+    count = 0
+    for batch in _batches(rows):
+        batch = list({row[key]: row for row in batch}.values())
+        statement = insert(table).values(batch)
+        updates = {column: statement.excluded[column] for column in batch[0] if column != key}
+        session.execute(statement.on_conflict_do_update(index_elements=[key], set_=updates))
+        count += len(batch)
+    return count
+
+
+def import_cards(session: Session, entries: Iterable[dict], min_share: float = MIN_SHARE) -> int:
+    """
+    Inserts or updates every playable oracle card and returns how many there were. Cards of earlier
+    imports that this one no longer contains are deleted with their printings and tags, unless the
+    import is implausibly small (`ImplausibleImport`, which rolls the whole import back) or someone
+    owns the card: a card in a collection stays, with its last known data.
+    """
+    now = datetime.now(UTC)
+    count = _upsert(session, Card.__table__, (card_row(entry, now) for entry in entries if is_playable(entry)),
+                    "oracle_id")
+    _check_plausible(session, Card.__table__, count, min_share)
+    session.execute(delete(Card).where(Card.updated_at < now, unreferenced()))
+    return count
+
+
+def import_printings(session: Session, entries: Iterable[dict], min_share: float = MIN_SHARE) -> int:
+    """
+    Inserts or updates every paper printing of a known card and returns how many there were.
+    Digital-only printings are left out, since nobody scans them; printings of cards the oracle
+    import skipped are left out through `known`. Printings this import no longer contains are
+    deleted unless a collection names them, and with them cards left without any paper printing,
+    such as Arena-only cards, unless someone owns them. Keeping named printings also keeps the
+    collection's slots unique, which clearing their printing could break. Both deletions wait for a
+    plausible import, as for cards.
+    """
+    now = datetime.now(UTC)
+    known = set(session.scalars(select(Card.oracle_id)))
+    rows = (printing_row(entry, now) for entry in entries
+            if _is_card_object(entry) and "paper" in entry.get("games", ["paper"]) and _oracle_id(entry) in known)
+    count = _upsert(session, Printing.__table__, rows, "scryfall_id")
+    _check_plausible(session, Printing.__table__, count, min_share)
+    session.execute(delete(Printing).where(
+        Printing.updated_at < now, ~exists().where(CollectionEntry.printing_id == Printing.scryfall_id)))
+    session.execute(delete(Card).where(~exists().where(Printing.oracle_id == Card.oracle_id), unreferenced()))
+    return count

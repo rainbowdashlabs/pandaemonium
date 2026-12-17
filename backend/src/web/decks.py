@@ -1,0 +1,320 @@
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field, StringConstraints
+from sqlalchemy import func, select
+
+from db.cards import Card, CardTag
+from db.decks import Deck, DeckCard
+from services.analysis import TARGETS_FILE, Check, analyse, load_targets
+from services.card_list import CardMatcher, parse_list
+from services.collection import MAX_QUANTITY
+from services.deck_rules import check_deck, is_basic_land
+from services.decks import (DeckRejected, add_lines, change_card, check_format, deck_lines, export_text, move_card,
+                            own_deck, ownership, rule_lines, set_card, touch)
+from services.ids import as_uuid
+from services.suggestions import deck_colors, suggest
+from services.tag_catalogue import BY_NAME, TagKind
+from web.auth import CurrentUser, DatabaseSession
+from web.cards import CardSummary
+from web.settings import settings
+
+router = APIRouter(tags=["decks"])
+
+MAX_MECHANICS = 2
+TARGETS = load_targets(settings.analysis_targets or TARGETS_FILE)
+
+DeckName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+class DeckSummary(BaseModel):
+    id: int
+    name: str
+    format: str
+    cards: int
+    commanders: list[CardSummary]
+    updated_at: datetime
+
+
+class NewDeck(BaseModel):
+    name: DeckName
+    format: str = Field(max_length=32)
+
+
+class DeckChange(BaseModel):
+    name: DeckName | None = None
+    format: str | None = Field(default=None, max_length=32)
+    description: str | None = Field(default=None, max_length=5000)
+    mechanics: list[str] | None = Field(default=None, max_length=MAX_MECHANICS)
+
+
+class OwnershipView(BaseModel):
+    status: str
+    owned: int
+    other_decks: list[tuple[str, int]]
+    locations: list[tuple[str | None, int]]
+
+
+class DeckCardView(BaseModel):
+    card: CardSummary
+    board: str
+    quantity: int
+    ownership: OwnershipView
+
+
+class IssueView(BaseModel):
+    code: str
+    params: dict
+
+
+class DeckDetail(BaseModel):
+    """A deck with its cards, how the collection covers them and the rules it breaks."""
+
+    id: int
+    name: str
+    format: str
+    description: str
+    mechanics: list[str]
+    cards: list[DeckCardView]
+    issues: list[IssueView]
+    updated_at: datetime
+
+
+class CardChange(BaseModel):
+    """Either sets `quantity` or adds `delta` (negative removes); `delta` keeps quick clicks from overwriting each other."""
+
+    oracle_id: str
+    board: str = Field(max_length=16)
+    quantity: int | None = Field(default=None, ge=0, le=MAX_QUANTITY)
+    delta: int | None = Field(default=None, ge=-MAX_QUANTITY, le=MAX_QUANTITY)
+
+
+class CardMove(BaseModel):
+    oracle_id: str
+    source: str = Field(max_length=16)
+    target: str = Field(max_length=16)
+
+
+class DeckImport(BaseModel):
+    content: str = Field(max_length=1_000_000)
+    replace: bool = False
+    apply: bool = False
+
+
+class DeckImportResult(BaseModel):
+    applied: bool
+    cards: int
+    unmatched: list[str]
+
+
+def _rejected(rejected: DeckRejected) -> HTTPException:
+    return HTTPException(status_code=404 if rejected.args[0].endswith("notFound") else 400, detail=str(rejected))
+
+
+def own_or_404(session, user_id: int, deck_id: int) -> Deck:
+    """The user's deck, else 404 as for a missing one."""
+    try:
+        return own_deck(session, user_id, deck_id)
+    except DeckRejected as rejected:
+        raise _rejected(rejected)
+
+
+def deck_detail(session, deck: Deck) -> DeckDetail:
+    """Everything the deck page shows."""
+    rows = deck_lines(session, deck)
+    covered = ownership(session, deck, {card.oracle_id for _, card in rows})
+    cards = [DeckCardView(
+        card=CardSummary.of(card), board=line.board, quantity=line.quantity,
+        ownership=OwnershipView(status=covered[card.oracle_id].status, owned=covered[card.oracle_id].owned,
+                                other_decks=covered[card.oracle_id].other_decks,
+                                locations=covered[card.oracle_id].locations),
+    ) for line, card in rows]
+    issues = [IssueView(code=issue.code, params=issue.params) for issue in check_deck(deck.format, rule_lines(rows))]
+    return DeckDetail(id=deck.id, name=deck.name, format=deck.format, description=deck.description,
+                      mechanics=deck.mechanics, cards=cards, issues=issues, updated_at=deck.updated_at)
+
+
+@router.get("/decks")
+def list_decks(user: CurrentUser, session: DatabaseSession) -> list[DeckSummary]:
+    """The user's decks, most recently changed first, with their size and commanders."""
+    decks = session.scalars(select(Deck).where(Deck.user_id == user.id).order_by(Deck.updated_at.desc())).all()
+    sizes = dict(session.execute(
+        select(DeckCard.deck_id, func.sum(DeckCard.quantity))
+        .where(DeckCard.deck_id.in_([deck.id for deck in decks]), DeckCard.board.in_(("commander", "main")))
+        .group_by(DeckCard.deck_id)).all()) if decks else {}
+    commanders: dict[int, list[CardSummary]] = {}
+    if decks:
+        for deck_id, card in session.execute(
+                select(DeckCard.deck_id, Card).join(Card, Card.oracle_id == DeckCard.oracle_id)
+                .where(DeckCard.deck_id.in_([deck.id for deck in decks]), DeckCard.board == "commander")
+                .order_by(Card.name)):
+            commanders.setdefault(deck_id, []).append(CardSummary.of(card))
+    return [DeckSummary(id=deck.id, name=deck.name, format=deck.format, cards=int(sizes.get(deck.id, 0)),
+                        commanders=commanders.get(deck.id, []), updated_at=deck.updated_at) for deck in decks]
+
+
+@router.post("/decks", status_code=201)
+def create_deck(new: NewDeck, user: CurrentUser, session: DatabaseSession) -> DeckDetail:
+    """Creates an empty deck."""
+    try:
+        deck = Deck(user_id=user.id, name=new.name, format=check_format(new.format), description="", mechanics=[])
+    except DeckRejected as rejected:
+        raise _rejected(rejected)
+    session.add(deck)
+    session.flush()
+    return deck_detail(session, deck)
+
+
+@router.get("/decks/{deck_id}")
+def get_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> DeckDetail:
+    """One deck with its cards, ownership and rule issues."""
+    return deck_detail(session, own_or_404(session, user.id, deck_id))
+
+
+@router.patch("/decks/{deck_id}")
+def change_deck(deck_id: int, change: DeckChange, user: CurrentUser, session: DatabaseSession) -> DeckDetail:
+    """Changes name, format, description or mechanics; at most MAX_MECHANICS mechanic tags of the catalogue."""
+    deck = own_or_404(session, user.id, deck_id)
+    try:
+        if change.format is not None:
+            deck.format = check_format(change.format)
+    except DeckRejected as rejected:
+        raise _rejected(rejected)
+    if change.mechanics is not None:
+        if any(name not in BY_NAME or BY_NAME[name].kind != TagKind.MECHANIC for name in change.mechanics):
+            raise HTTPException(status_code=400, detail="deck.mechanic")
+        deck.mechanics = list(dict.fromkeys(change.mechanics))
+    if change.name is not None:
+        deck.name = change.name
+    if change.description is not None:
+        deck.description = change.description
+    touch(deck)
+    session.flush()
+    return deck_detail(session, deck)
+
+
+@router.delete("/decks/{deck_id}", status_code=204)
+def delete_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> None:
+    """Deletes a deck; the cards stay in the collection."""
+    session.delete(own_or_404(session, user.id, deck_id))
+
+
+@router.put("/decks/{deck_id}/cards")
+def set_deck_card(deck_id: int, change: CardChange, user: CurrentUser, session: DatabaseSession) -> DeckDetail:
+    """Sets (`quantity`) or changes (`delta`) how many copies of a card a board of the deck holds; at 0 it leaves the board."""
+    deck = own_or_404(session, user.id, deck_id)
+    oracle_id = as_uuid(change.oracle_id)
+    if oracle_id is None:
+        raise HTTPException(status_code=404, detail="card.notFound")
+    if (change.quantity is None) == (change.delta is None):
+        raise HTTPException(status_code=400, detail="deck.quantity")
+    try:
+        if change.delta is not None:
+            change_card(session, deck, oracle_id, change.board, change.delta)
+        else:
+            set_card(session, deck, oracle_id, change.board, change.quantity)
+    except DeckRejected as rejected:
+        raise _rejected(rejected)
+    session.flush()
+    return deck_detail(session, deck)
+
+
+@router.post("/decks/{deck_id}/cards/move")
+def move_deck_card(deck_id: int, move: CardMove, user: CurrentUser, session: DatabaseSession) -> DeckDetail:
+    """Moves all copies of a card to another board in one step."""
+    deck = own_or_404(session, user.id, deck_id)
+    oracle_id = as_uuid(move.oracle_id)
+    if oracle_id is None:
+        raise HTTPException(status_code=404, detail="card.notFound")
+    try:
+        move_card(session, deck, oracle_id, move.source, move.target)
+    except DeckRejected as rejected:
+        raise _rejected(rejected)
+    session.flush()
+    session.expire_all()
+    return deck_detail(session, deck)
+
+
+@router.post("/decks/{deck_id}/import")
+def import_deck_list(deck_id: int, body: DeckImport, user: CurrentUser, session: DatabaseSession) -> DeckImportResult:
+    """
+    Reads a deck list (text with sections such as `Commander` and `Sideboard`, or CSV) and returns
+    what it found; with `apply` the cards go onto their boards, after emptying the deck with `replace`.
+    """
+    deck = own_or_404(session, user.id, deck_id)
+    try:
+        parsed = CardMatcher(session).match(parse_list(body.content))
+    except ValueError as invalid:
+        raise HTTPException(status_code=400, detail=str(invalid))
+    cards = sum(line.quantity for line in parsed.matched)
+    if body.apply:
+        add_lines(session, deck, parsed.matched, body.replace)
+    return DeckImportResult(applied=body.apply, cards=cards, unmatched=parsed.unmatched)
+
+
+@router.get("/decks/{deck_id}/export", response_class=PlainTextResponse)
+def export_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> str:
+    """The deck as a text list with sections."""
+    return export_text(deck_lines(session, own_or_404(session, user.id, deck_id)))
+
+
+class CheckView(BaseModel):
+    code: str
+    status: str
+    params: dict
+    suggestions: list[CardSummary]
+
+
+class AnalysisView(BaseModel):
+    """The numbers of a deck and its checks against the targets, with cards from the collection that would help."""
+
+    curve: dict[int, int]
+    average_mana_value: float
+    lands: int
+    spells: int
+    roles: dict[str, int]
+    sources: dict[str, int]
+    pips: dict[str, int]
+    synergy: float | None
+    checks: list[CheckView]
+
+
+def _ownership_check(session, deck: Deck, rows) -> Check:
+    """
+    How the collection covers the deck, from the same counts the card list shows: bad while cards
+    are missing, a warning while some are planned for other decks too. Basic lands count as always
+    at hand, since hardly anyone records them.
+    """
+    covered = ownership(session, deck, {card.oracle_id for line, card in rows
+                                        if line.board != "maybe" and not is_basic_land(card)})
+    statuses = [item.status for item in covered.values()]
+    missing = sum(1 for status in statuses if status in ("missing", "partial"))
+    shared = statuses.count("shared")
+    status = "bad" if missing else ("warn" if shared else "ok")
+    return Check("analysis.ownership", status, {"missing": missing, "shared": shared})
+
+
+@router.get("/decks/{deck_id}/analysis")
+def analyse_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> AnalysisView:
+    """
+    Analyses the deck; every check that is not fine and names a role or mechanic comes with up to
+    six cards from the user's collection with free copies that would help.
+    """
+    deck = own_or_404(session, user.id, deck_id)
+    rows = deck_lines(session, deck)
+    oracle_ids = {card.oracle_id for _, card in rows}
+    tags: dict[str, set[str]] = {}
+    for oracle_id, tag in session.execute(select(CardTag.oracle_id, CardTag.tag).where(CardTag.oracle_id.in_(oracle_ids))):
+        tags.setdefault(oracle_id, set()).add(tag)
+    result = analyse(deck.format, rule_lines(rows), tags, deck.mechanics, TARGETS)
+    colors = deck_colors(deck, [card for _, card in rows], [card for line, card in rows if line.board == "commander"])
+    checks = []
+    for check in [*result.checks, _ownership_check(session, deck, rows)]:
+        found = suggest(session, deck, check.tags, colors) if check.tags and check.status != "ok" else []
+        checks.append(CheckView(code=check.code, status=check.status, params=check.params,
+                                suggestions=[CardSummary.of(card) for card in found]))
+    return AnalysisView(curve=result.curve, average_mana_value=result.average_mana_value, lands=result.lands,
+                        spells=result.spells, roles=result.roles, sources=result.sources, pips=result.pips,
+                        synergy=result.synergy, checks=checks)

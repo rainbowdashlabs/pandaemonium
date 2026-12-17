@@ -1,0 +1,128 @@
+# Pandaemonium
+
+Scan your Magic: The Gathering cards with a webcam and build decks from the cards you own.
+
+## Running it
+
+The image `ghcr.io/rainbowdashlabs/pandaemonium` holds the backend and the built frontend. It needs a
+Postgres database with the [pgvector](https://github.com/pgvector/pgvector) extension, for example
+`pgvector/pgvector:pg17`. The schema is migrated on every start.
+
+- `compose.yml` runs the app with its database locally on port 8080.
+- `compose.prod.yml` is a template for a server behind Traefik (`PANDAEMONIUM_HOST`, `POSTGRES_PASSWORD`).
+
+### Environment
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | `postgresql+psycopg://pandaemonium:pandaemonium@localhost:5433/pandaemonium` | Database connection |
+| `DATA_DIR` | `/data` in the image | Downloaded card data and model files |
+| `CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from elsewhere |
+| `LOG_FORMAT` | `json` in the image | `json` writes ECS JSON lines to stdout |
+| `CARD_SYNC_HOURS` | `24` | How often cards and printings are imported from Scryfall; `0` switches it off |
+| `TAG_SYNC_HOURS` | `168` | How often roles and mechanics are fetched from Scryfall's search; `0` switches it off |
+| `IMAGE_SYNC_HOURS` | `24` | How often printings without an image embedding are added to the recognition index; `0` switches it off |
+| `EMBEDDING_MODEL` | `Qdrant/Unicom-ViT-B-32` | fastembed image model of the recognition index; another model must also make 512-number vectors, and changing it rebuilds the index, during which scans find few cards |
+| `RECOGNITION_MIN_MARGIN` | `0.05` | How far the best card must lead the second for a scan to count as certain |
+| `TEXT_SYNC_HOURS` | `24` | How often cards whose rules text is new or changed are added to the builder's text index; `0` switches it off |
+| `TEXT_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | fastembed text model the builder compares rules texts with; another model must make 384-number vectors |
+| `ANALYSIS_TARGETS` | built-in `config/analysis.toml` | Path to an own copy of the deck analysis targets |
+| `JOB_CHECK_SECONDS` | `3600` | How often the server checks whether a card data job is due |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | empty | Creates the first admin while no user exists; ignored afterwards |
+| `FORWARDED_ALLOW_IPS` | `*` in the image | Proxies whose `X-Forwarded-*` headers are trusted; the login throttle counts per client address, so narrow it when the port is reachable without the proxy, and let the proxy replace any `X-Forwarded-For` the client sent (Traefik's default unless `forwardedHeaders.trustedIPs` is set) |
+
+### Users
+
+There is no sign-up. The first admin comes from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, or from
+`docker compose exec app python -m cli create-admin <name>`. Admins create further users and
+admins on the user management page.
+
+### Card data
+
+Cards, printings and images come from Scryfall's bulk files, imported once a day; the roles and
+mechanics (ramp, removal, tokens, …) come from one Scryfall search per tag, once a week, at one
+search per second, which takes about ten minutes. Admins can start both on the
+card data page; the two never run at the same time. Cards legal in no format (playtest, tutorial
+and joke cards) and cards without a paper printing (Arena-only cards) are left out. An import far
+smaller than the data already there fails instead of deleting cards. Card images are loaded from
+Scryfall, not stored.
+
+### Card recognition
+
+The camera image goes to the backend, which finds the card's edges (OpenCV), straightens it and
+compares an image embedding of it with those of all printings (pgvector, HNSW). The recognition
+index job downloads the small image of every printing once (about 100,000, roughly an hour on a
+CPU the first time) and afterwards only adds new printings and printings whose image Scryfall
+replaced. The model (about 0.5 GB) is downloaded from Hugging Face into `/data/models` when the
+server starts.
+
+The scan page streams camera frames over a WebSocket (`/api/scan`) and adds each card held steadily
+in front of the camera to the collection; a card counts again only after it left the picture.
+Browsers allow the camera only on HTTPS or on localhost, and the proxy must pass WebSocket upgrades
+through (Traefik does by default).
+
+To measure recognition on your own photos, put them into a folder, each named after the card it
+shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
+`docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and
+what each `RECOGNITION_MIN_MARGIN` would trade off.
+
+### Deck analysis
+
+The analysis checks a deck against targets kept in `backend/src/config/analysis.toml`:
+
+- the land count after Frank Karsten (base + per mana value × average mana value of the spells −
+  per cheap card × ramp and draw spells of mana value 2 or less, separately for commander and
+  60-card decks);
+- coloured sources per colour after Karsten's 2022 table for 60-card decks, by the pips of the
+  most demanding spell and the turn its mana value puts it on; commander decks multiply those
+  values by 1.6, a common approximation of his 99-card table, not its exact numbers. Lands that
+  fetch others count for what they can find; hybrid symbols count for each of their colours,
+  Phyrexian symbols for none;
+- the number of cards per role (ramp, draw, removal, board wipes; any tag can be added);
+- the share of spells that fit the deck's mechanics;
+- how the collection covers the deck.
+
+To change the targets, copy the file, mount it into the container and point `ANALYSIS_TARGETS` at
+it; a copy that lacks a key stops the server at start.
+
+### Deck builder
+
+The builder fills a deck up to its format's size from free copies in the user's collection (owned
+minus what the user's decks play outside the maybe board): first the roles up to the analysis
+targets, then the cards that best fit the deck's mechanics (derived from the commander's or the
+deck's tags when none are set), share keywords with them, play like them (by an embedding of the
+rules text) and are popular (EDHREC rank), with at most a tenth of the spells at mana value 6 or
+more; then lands up to Frank Karsten's count for the resulting curve, own non-basic lands
+(including fetch lands) first, the rest basic lands by the colours' mana symbols. 60-card decks
+take copies up to a card's limit (one for restricted cards), also of cards already in the deck.
+Nothing changes until the proposal is applied, and cards left out stay out of the next proposal.
+An optional buy list names cards without free copies that would fit.
+
+### Volumes
+
+- `/data`: Scryfall's bulk files (about 80 MB), the recognition model (about 0.5 GB) and the
+  builder's text model (about 70 MB); all are downloaded again when missing.
+- The database volume holds users, collections and decks.
+
+## Development
+
+`./toolchain.sh help` lists every command. The usual loop:
+
+```sh
+direnv allow
+./toolchain.sh db-up        # Postgres with pgvector on localhost:5433
+./toolchain.sh fe-install
+./toolchain.sh be-dev       # backend on :8000
+./toolchain.sh fe-dev       # Vite, proxying /api to the backend
+./toolchain.sh verify       # what CI runs
+```
+
+## Attribution
+
+Card data and images come from [Scryfall](https://scryfall.com). Pandaemonium is unofficial Fan Content
+permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials
+used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
+
+## License
+
+AGPL-3.0-or-later
