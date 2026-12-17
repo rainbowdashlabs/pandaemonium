@@ -5,7 +5,11 @@ import {addToCollection, changeEntry, fetchLocations, type Location} from '../ap
 import LocationSelect from '../components/collection/LocationSelect.vue'
 import CheckStatus from '../components/checks/CheckStatus.vue'
 import {containPlacement, type Outline, slotOutlines} from '../components/scan/overlay'
-import {beep, guideRect, type ScanCard, type ScanMessage, scanUrl, type SetupMessage, loadKeepPrinting, saveKeepPrinting} from '../components/scan/scanSocket'
+import {
+    beep, guideRect, loadKeepPrinting, saveKeepPrinting, type ScanCard, type ScanMessage, scanSettings, type ScanSource, scanUrl,
+    type SetupMessage,
+} from '../components/scan/scanSocket'
+import {type DeckSummary, fetchDecks, scanIntoDeck, undoDeckScan} from '../api/decks'
 import {i18n, t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
 
@@ -18,6 +22,8 @@ interface Added {
     quantity: number
     card: ScanCard
     setCode: string | null
+    deckId: number | null
+    source: ScanSource | null
     undone: boolean
 }
 
@@ -25,6 +31,7 @@ interface Review {
     id: string
     candidates: ScanCard[]
     locationId: number | null
+    deckId: number | null
     place: 'free' | 'sheet' | number
 }
 
@@ -32,6 +39,19 @@ const video = ref<HTMLVideoElement | null>(null)
 const overlay = ref<HTMLCanvasElement | null>(null)
 const locations = ref<Location[]>([])
 const location = ref<number | null>(null)
+const deck = ref<number | null>(null)
+const decks = ref<DeckSummary[]>([])
+const fromStock = ref(true)
+const targetItems = computed(() => [
+    {label: t('scan.toCollection'), value: 'collection'},
+    ...decks.value.map(entry => ({label: t('scan.toDeck', {name: entry.name}), value: String(entry.id)})),
+])
+const target = computed({
+    get: () => deck.value === null ? 'collection' : String(deck.value),
+    set: (value: string) => {
+        deck.value = value === 'collection' ? null : Number(value)
+    },
+})
 const running = ref(false)
 const status = ref<'idle' | 'starting' | 'scanning' | 'unavailable' | 'denied' | 'closed'>('idle')
 const best = ref<ScanCard | null>(null)
@@ -102,12 +122,12 @@ function connect() {
     closeSocket()
     waiting = false
     setup.value = null
-    const current = new WebSocket(scanUrl(window.location, location.value, mode.value, keepPrinting.value))
+    const current = new WebSocket(scanUrl(window.location, {locationId: location.value, deckId: deck.value, mode: mode.value}))
     current.binaryType = 'arraybuffer'
     socket = current
     current.onopen = () => {
         if (socket !== current) return
-        sendPrintingMode()
+        sendSettings()
         status.value = 'scanning'
         scheduleFrame()
     }
@@ -183,11 +203,11 @@ function handle(message: ScanMessage) {
     draw(slotOutlines(message.slots, onSheet), message.width, message.height, !onSheet)
     for (const card of message.added) {
         added.value.unshift({entryId: card.entry_id, quantity: card.quantity, card: card.card, setCode: card.set_code,
-            undone: false})
+            deckId: deck.value, source: card.source, undone: false})
         for (const entry of added.value) if (entry.entryId === card.entry_id) entry.quantity = card.quantity
     }
     for (const review of message.reviews) {
-        reviews.value.unshift({id: review.review_id, candidates: review.candidates, locationId: location.value,
+        reviews.value.unshift({id: review.review_id, candidates: review.candidates, locationId: location.value, deckId: deck.value,
             place: !onSheet ? 'free' : message.slots.length > 1 ? review.slot + 1 : 'sheet'})
     }
     if (sound.value && audio && message.added.length) beep(audio)
@@ -244,9 +264,11 @@ function stop() {
     best.value = null
 }
 
+/** Takes back one added card: one copy less in the collection, or, scanned into a deck, out of the deck and back where it came from. */
 async function undo(entry: Added) {
     try {
-        await changeEntry(entry.entryId, {quantity: entry.quantity - 1})
+        if (entry.deckId !== null) await undoDeckScan(entry.deckId, entry.entryId, entry.source)
+        else await changeEntry(entry.entryId, {quantity: entry.quantity - 1})
         entry.undone = true
         for (const other of added.value) if (other.entryId === entry.entryId) other.quantity -= 1
     } catch (failure) {
@@ -254,11 +276,20 @@ async function undo(entry: Added) {
     }
 }
 
+/** Books the card picked in a review like a scan: into the collection at the review's location, or into its deck. */
 async function choose(review: Review, card: ScanCard) {
+    const printingId = keepPrinting.value || card.basic_land ? card.printing_id : null
     try {
-        const entry = await addToCollection({oracle_id: card.oracle_id, quantity: 1, location_id: review.locationId,
-            foil: false, printing_id: keepPrinting.value || card.basic_land ? card.printing_id : undefined})
-        added.value.unshift({entryId: entry.id, quantity: entry.quantity, card, setCode: entry.set_code, undone: false})
+        if (review.deckId !== null) {
+            const result = await scanIntoDeck(review.deckId, card.oracle_id, printingId, fromStock.value)
+            added.value.unshift({entryId: result.entry_id, quantity: result.quantity, card, setCode: result.set_code,
+                deckId: review.deckId, source: result.source, undone: false})
+        } else {
+            const entry = await addToCollection({oracle_id: card.oracle_id, quantity: 1, location_id: review.locationId,
+                foil: false, printing_id: printingId ?? undefined})
+            added.value.unshift({entryId: entry.id, quantity: entry.quantity, card, setCode: entry.set_code, deckId: null,
+                source: null, undone: false})
+        }
         reviews.value = reviews.value.filter(other => other.id !== review.id)
     } catch (failure) {
         toast.add({title: errorMessage(failure), color: 'error'})
@@ -269,17 +300,18 @@ function dismiss(review: Review) {
     reviews.value = reviews.value.filter(other => other.id !== review.id)
 }
 
-/** Sets the open socket's booking mode to the switch, which may have changed while it was connecting. */
-function sendPrintingMode() {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({printing: keepPrinting.value ? 'keep' : 'none'}))
+/** Sets how the open socket books cards to the switches, which may have changed while it was connecting. */
+function sendSettings() {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(scanSettings(keepPrinting.value, fromStock.value))
 }
 
 watch(keepPrinting, value => {
     saveKeepPrinting(value)
-    sendPrintingMode()
+    sendSettings()
 })
+watch(fromStock, () => sendSettings())
 
-watch([location, mode], () => {
+watch([location, deck, mode], () => {
     if (running.value) connect()
 })
 
@@ -301,7 +333,7 @@ function checkText(check: SetupMessage['checks'][number]): string {
 
 onMounted(async () => {
     try {
-        locations.value = await fetchLocations()
+        [locations.value, decks.value] = await Promise.all([fetchLocations(), fetchDecks()])
     } catch (failure) {
         toast.add({title: errorMessage(failure), color: 'error'})
     }
@@ -321,7 +353,10 @@ onBeforeUnmount(() => {
         <p class="m-0 max-w-2xl text-sm text-muted">{{ t('scan.intro') }}</p>
       </div>
       <div class="flex flex-wrap items-end gap-2">
-        <UFormField :label="t('scan.location')" class="w-52">
+        <UFormField :label="t('scan.target')" class="w-52">
+          <USelect v-model="target" :items="targetItems" class="w-full"/>
+        </UFormField>
+        <UFormField v-if="deck === null" :label="t('scan.location')" class="w-52">
           <LocationSelect v-model="location" :locations="locations"/>
         </UFormField>
         <UButton v-if="!running" icon="i-lucide-camera" :loading="status === 'starting'" :label="t('scan.start')" @click="start"/>
@@ -330,6 +365,7 @@ onBeforeUnmount(() => {
                  :label="mode === 'setup' ? t('scan.toScan') : t('scan.toSetup')" @click="mode = mode === 'setup' ? 'scan' : 'setup'"/>
         <UButton to="/scannen/vorlage" icon="i-lucide-printer" color="neutral" variant="outline" :label="t('templates.link')"/>
         <USwitch v-model="keepPrinting" :label="t('scan.keepPrinting')" :description="t('scan.keepPrintingHint')"/>
+        <USwitch v-if="deck !== null" v-model="fromStock" :label="t('scan.fromStock')" :description="t('scan.fromStockHint')"/>
         <UButton :icon="sound ? 'i-lucide-volume-2' : 'i-lucide-volume-x'" color="neutral" variant="ghost"
                  :aria-label="t('scan.sound')" :aria-pressed="sound" @click="sound = !sound"/>
       </div>

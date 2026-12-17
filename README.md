@@ -76,6 +76,11 @@ instead. Basic lands always keep their printing, to show which artworks one owns
 collection, "Drucke zusammenfassen" merges a card's entries at one location into one without a
 printing (foil stays apart).
 
+The scan page can scan into a deck instead of a location: each card goes onto the deck's main
+board and to a location of the deck's own (made on first use, named after the deck). With "Aus dem
+Fundus nehmen" (on by default) a copy already in the collection, outside every deck's location, is
+moved there instead of adding a new one; undo puts it back.
+
 To measure recognition on your own photos, put them into a folder, each named after the card it
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
 `docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and

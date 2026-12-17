@@ -10,7 +10,8 @@ from db.model import Base
 class Deck(Base):
     """
     A user's deck in a format. Commanders are cards on the `commander` board. `mechanics` are the
-    tags the deck is built around, the starting point of the builder.
+    tags the deck is built around, the starting point of the builder. `location_id` is the
+    location where the deck's cards lie once cards were scanned into it.
     """
 
     __tablename__ = "deck"
@@ -21,6 +22,7 @@ class Deck(Base):
     format: Mapped[str] = mapped_column(String(32))
     description: Mapped[str] = mapped_column(Text, default="")
     mechanics: Mapped[list[str]] = mapped_column(ARRAY(String(48)), default=list)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("location.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

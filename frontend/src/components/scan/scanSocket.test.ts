@@ -1,13 +1,19 @@
 import {describe, expect, it} from 'vitest'
-import {guideRect, loadKeepPrinting, saveKeepPrinting, scanUrl} from './scanSocket'
+import {guideRect, loadKeepPrinting, saveKeepPrinting, scanSettings, scanUrl} from './scanSocket'
 
 describe('scan socket helpers', () => {
     it('builds the socket address from the page', () => {
-        expect(scanUrl({protocol: 'https:', host: 'cards.example'}, 3)).toBe('wss://cards.example/api/scan?location=3')
-        expect(scanUrl({protocol: 'http:', host: 'localhost:5173'}, null)).toBe('ws://localhost:5173/api/scan')
-        expect(scanUrl({protocol: 'http:', host: 'h'}, 2, 'setup')).toBe('ws://h/api/scan?location=2&mode=setup')
-        expect(scanUrl({protocol: 'http:', host: 'h'}, null, 'setup')).toBe('ws://h/api/scan?mode=setup')
-        expect(scanUrl({protocol: 'http:', host: 'h'}, null, 'scan', true)).toBe('ws://h/api/scan?printing=keep')
+        const target = {locationId: null, deckId: null, mode: 'scan'} as const
+        expect(scanUrl({protocol: 'https:', host: 'cards.example'}, {...target, locationId: 3})).toBe('wss://cards.example/api/scan?location=3')
+        expect(scanUrl({protocol: 'http:', host: 'localhost:5173'}, target)).toBe('ws://localhost:5173/api/scan')
+        expect(scanUrl({protocol: 'http:', host: 'h'}, {...target, locationId: 2, mode: 'setup'})).toBe('ws://h/api/scan?location=2&mode=setup')
+        expect(scanUrl({protocol: 'http:', host: 'h'}, {...target, mode: 'setup'})).toBe('ws://h/api/scan?mode=setup')
+        expect(scanUrl({protocol: 'http:', host: 'h'}, {...target, locationId: 2, deckId: 7})).toBe('ws://h/api/scan?deck=7')
+    })
+
+    it('sets the booking by message', () => {
+        expect(JSON.parse(scanSettings(true, false))).toEqual({printing: 'keep', stock: 'add'})
+        expect(JSON.parse(scanSettings(false, true))).toEqual({printing: 'none', stock: 'take'})
     })
 
     it('puts the guide in the centre in card proportions', () => {

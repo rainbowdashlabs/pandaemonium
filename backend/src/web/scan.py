@@ -1,12 +1,14 @@
 import json
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 import numpy as np
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.exc import OperationalError
 
+from db.cards import Printing
 from db.engine import SessionFactory
 from recognition.detection import decode_image
 from recognition.scan import ScanEvent, SheetScan, fingerprint
@@ -14,6 +16,8 @@ from recognition.search import Candidate, Recognition, recognise_free, recognise
 from recognition.sheet import find_sheet
 from recognition.setup import assess
 from services.collection import CollectionRejected, add_cards, own_location
+from services.deck_scan import scan_into_deck
+from services.decks import DeckRejected, own_deck
 from services.sessions import resolve_session
 from web.auth import COOKIE
 from web.recognition import MAX_IMAGE_BYTES
@@ -44,15 +48,17 @@ def _signed_in_user_id(websocket: WebSocket) -> int | None:
         return user.id if user else None
 
 
-def _allowed_user_id(websocket: WebSocket, location_id: int | None) -> int | None:
-    """The signed-in user's id if the location is theirs (or none), else None."""
+def _allowed_user_id(websocket: WebSocket, location_id: int | None, deck_id: int | None) -> int | None:
+    """The signed-in user's id if the location (or none) and the deck (if any) are theirs, else None."""
     user_id = _signed_in_user_id(websocket)
     if user_id is None:
         return None
     try:
         with SessionFactory() as session:
             own_location(session, user_id, location_id)
-    except CollectionRejected:
+            if deck_id is not None:
+                own_deck(session, user_id, deck_id)
+    except (CollectionRejected, DeckRejected):
         return None
     return user_id
 
@@ -63,23 +69,60 @@ def _candidate(candidate: Candidate) -> dict:
             "image_normal": candidate.image_normal, "basic_land": candidate.basic_land}
 
 
-def _printing_mode(text: str | None) -> str | None:
-    """The booking mode of a text message `{"printing": "keep" | "none"}`, None for anything else."""
+@dataclass
+class Booking:
+    """How the scan books cards: keeping printings or not, and, into a deck, taking copies from the stock or not."""
+
+    keep_printing: bool = False
+    from_stock: bool = True
+
+
+SETTINGS_VALUES = {"printing": ("keep", "none"), "stock": ("take", "add")}
+
+
+def _apply_settings(text: str | None, booking: Booking) -> bool:
+    """
+    Applies a text message such as `{"printing": "keep" | "none", "stock": "take" | "add"}` to the
+    booking; False (and nothing changed) for anything else.
+    """
     try:
         message = json.loads(text or "")
     except ValueError:
-        return None
-    mode = message.get("printing") if isinstance(message, dict) else None
-    return mode if mode in ("keep", "none") else None
+        return False
+    if not isinstance(message, dict) or not message or any(
+            key not in SETTINGS_VALUES or value not in SETTINGS_VALUES[key] for key, value in message.items()):
+        return False
+    if "printing" in message:
+        booking.keep_printing = message["printing"] == "keep"
+    if "stock" in message:
+        booking.from_stock = message["stock"] == "take"
+    return True
 
 
-def _location(value: str | None) -> int | None:
-    """The location id of the query parameter; None for none; raises ValueError for anything else."""
+def _query_id(value: str | None) -> int | None:
+    """The id in a query parameter (a location's or a deck's); None for none; raises ValueError for anything else."""
     if value is None or value == "":
         return None
     if not value.isdigit():
         raise ValueError(value)
     return int(value)
+
+
+def _book(session, user_id: int, location_id: int | None, deck_id: int | None, best: Candidate,
+          printing_id: str | None, from_stock: bool) -> dict:
+    """Books one accepted card and returns its part of the `added` list."""
+    if deck_id is None:
+        entry = add_cards(session, user_id, best.oracle_id, 1, location_id, printing_id)
+        source = None
+    else:
+        scanned = scan_into_deck(session, user_id, own_deck(session, user_id, deck_id), best.oracle_id, printing_id,
+                                 from_stock)
+        entry, source = scanned.entry, scanned.source
+    printing = session.get(Printing, entry.printing_id) if entry.printing_id else None
+    return {"entry_id": entry.id, "quantity": entry.quantity, "set_code": printing.set_code if printing else None,
+            "card": _candidate(best),
+            "source": {"location_id": source.location_id, "printing_id": source.printing_id, "foil": source.foil}
+            if source else None}
 
 
 def _recognise_slots(session, embedder, frame,
@@ -120,24 +163,29 @@ def _recognise_slots(session, embedder, frame,
     return name, recognitions, prints
 
 
-def _scan_frame(user_id: int, location_id: int | None, data: bytes, embedder, scan: SheetScan,
-                keep_printing: bool) -> dict:
+def _scan_frame(user_id: int, location_id: int | None, deck_id: int | None, data: bytes, embedder,
+                scan: SheetScan, booking: Booking) -> dict:
     """
-    Recognises one frame, feeds the per-slot trackers and, for each accepted card, adds one copy
-    to the collection: of its most similar printing with `keep_printing` or for a basic land, else
-    without a printing, so reprints of a card share one entry. Returns the message for the scan page.
+    Recognises one frame, feeds the per-slot trackers and, for each accepted card, books one copy:
+    of its most similar printing when keeping printings or for a basic land, else without a
+    printing, so reprints of a card share one entry. Into the collection at the location, or, with
+    a deck, onto its main board and to its location, taken from the stock if wanted (see
+    `scan_into_deck`). A database conflict, such as a deadlock with an undo of the same card,
+    rolls the frame back and is reported. Returns the message for the scan page.
     """
     frame = decode_image(data)
     if frame is None:
         return {"type": "error", "detail": "recognition.unreadable"}
     try:
-        return _scan_recognised(user_id, location_id, frame, embedder, scan, keep_printing)
-    except CollectionRejected as rejected:
+        return _scan_recognised(user_id, location_id, deck_id, frame, embedder, scan, booking)
+    except (CollectionRejected, DeckRejected) as rejected:
         return {"type": "error", "detail": str(rejected)}
+    except OperationalError:
+        return {"type": "error", "detail": "collection.conflict"}
 
 
-def _scan_recognised(user_id: int, location_id: int | None, frame, embedder, scan: SheetScan,
-                     keep_printing: bool) -> dict:
+def _scan_recognised(user_id: int, location_id: int | None, deck_id: int | None, frame, embedder,
+                     scan: SheetScan, booking: Booking) -> dict:
     """The body of `_scan_frame` in one transaction: a rejected add rolls back every add of the frame."""
     with SessionFactory.begin() as session:
         template, recognitions, prints = _recognise_slots(session, embedder, frame, scan)
@@ -146,10 +194,9 @@ def _scan_recognised(user_id: int, location_id: int | None, frame, embedder, sca
         for decision in decisions:
             if decision.event == ScanEvent.ACCEPTED:
                 best = decision.candidates[0]
-                printing_id = best.printing_id if keep_printing or best.basic_land else None
-                entry = add_cards(session, user_id, best.oracle_id, 1, location_id, printing_id)
-                added.append({"slot": decision.slot, "entry_id": entry.id, "quantity": entry.quantity,
-                              "set_code": best.set_code if printing_id else None, "card": _candidate(best)})
+                printing_id = best.printing_id if booking.keep_printing or best.basic_land else None
+                added.append(_book(session, user_id, location_id, deck_id, best, printing_id, booking.from_stock)
+                             | {"slot": decision.slot})
             else:
                 reviews.append({"slot": decision.slot, "review_id": str(uuid.uuid4()),
                                 "candidates": [_candidate(candidate) for candidate in decision.candidates]})
@@ -187,8 +234,11 @@ async def scan(websocket: WebSocket) -> None:
     and the cards to choose by hand (`reviews`), each naming its slot; or why a frame could not be
     handled (`error`). The location is the query parameter
     `location` (an id; missing for none). Cards are booked without a printing unless
-    `printing=keep` (basic lands always keep theirs); a text message `{"printing": "keep" | "none"}`
-    switches this mid-scan without losing which cards were counted. With `mode=setup` nothing is scanned: each frame of an
+    `printing=keep` (basic lands always keep theirs). With `deck` (an id) cards go into that deck
+    and to its location instead, taken from the stock unless `stock=add`; each `added` item then
+    names where its copy came from (`source`, for undoing). A text message
+    `{"printing": "keep" | "none", "stock": "take" | "add"}` switches these mid-scan without losing
+    which cards were counted. With `mode=setup` nothing is scanned: each frame of an
     empty scan sheet is answered with the camera setup checks (`setup`). The session must be signed in and the page served from
     this host or an allowed origin; each frame checks the session again, so a sign-out or
     deactivation ends the scan. Any other text message ends it as well.
@@ -197,17 +247,19 @@ async def scan(websocket: WebSocket) -> None:
         await websocket.close(code=POLICY_VIOLATION)
         return
     try:
-        location_id = _location(websocket.query_params.get("location"))
+        location_id = _query_id(websocket.query_params.get("location"))
+        deck_id = _query_id(websocket.query_params.get("deck"))
     except ValueError:
         await websocket.close(code=POLICY_VIOLATION)
         return
-    user_id = await run_in_threadpool(_allowed_user_id, websocket, location_id)
+    user_id = await run_in_threadpool(_allowed_user_id, websocket, location_id, deck_id)
     if user_id is None:
         await websocket.close(code=POLICY_VIOLATION)
         return
     await websocket.accept()
     setup = websocket.query_params.get("mode") == "setup"
-    keep_printing = websocket.query_params.get("printing") == "keep"
+    booking = Booking(keep_printing=websocket.query_params.get("printing") == "keep",
+                      from_stock=websocket.query_params.get("stock") != "add")
     scan_state = SheetScan(settings.recognition_min_margin)
     embedder = websocket.app.state.embedder
     try:
@@ -217,11 +269,9 @@ async def scan(websocket: WebSocket) -> None:
                 return
             data = message.get("bytes")
             if data is None:
-                printing = _printing_mode(message.get("text"))
-                if printing is None:
+                if not _apply_settings(message.get("text"), booking):
                     await websocket.close(code=POLICY_VIOLATION)
                     return
-                keep_printing = printing == "keep"
                 continue
             if len(data) > MAX_IMAGE_BYTES:
                 await websocket.close(code=TOO_BIG)
@@ -232,7 +282,7 @@ async def scan(websocket: WebSocket) -> None:
             if setup:
                 await websocket.send_json(await run_in_threadpool(_setup_frame, data))
             else:
-                await websocket.send_json(await run_in_threadpool(_scan_frame, user_id, location_id, data, embedder,
-                                                                  scan_state, keep_printing))
+                await websocket.send_json(await run_in_threadpool(_scan_frame, user_id, location_id, deck_id, data,
+                                                                  embedder, scan_state, booking))
     except WebSocketDisconnect:
         return

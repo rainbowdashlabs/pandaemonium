@@ -82,6 +82,30 @@ class ScanSocketTest(DatabaseTestCase):
         self.assertEqual(1008, raised.exception.code)
         self.assertEqual([None], [card["set_code"] for card in added])
 
+    def test_scanning_into_a_deck_takes_the_copy_from_the_stock(self):
+        deck = self.alice.post("/api/decks", json={"name": "Elves", "format": "commander"}).json()["id"]
+        box = self.alice.post("/api/locations", json={"name": "Box"}).json()["id"]
+        self.alice.post("/api/collection", json={"oracle_id": LLANOWAR, "location_id": box, "quantity": 2})
+        with self.alice.websocket_connect(f"/api/scan?deck={deck}", headers=ORIGIN) as socket:
+            added = []
+            for _ in range(3):
+                socket.send_bytes(self.elves)
+                added += socket.receive_json()["added"]
+        self.assertEqual({"location_id": box, "printing_id": None, "foil": False}, added[0]["source"])
+        cards = self.alice.get(f"/api/decks/{deck}").json()["cards"]
+        self.assertEqual([(LLANOWAR, "main", 1)], [(card["card"]["oracle_id"], card["board"], card["quantity"]) for card in cards])
+        entries = {entry["location"]: entry["quantity"] for entry in self.alice.get("/api/collection").json()["entries"]}
+        self.assertEqual({"Box": 1, "Elves": 1}, entries)
+
+    def test_a_foreign_deck_cannot_be_scanned_into(self):
+        bob = signed_in("bob")
+        deck = bob.post("/api/decks", json={"name": "Bob's", "format": "commander"}).json()["id"]
+        bob.close()
+        with self.assertRaises(WebSocketDisconnect) as raised, \
+                self.alice.websocket_connect(f"/api/scan?deck={deck}", headers=ORIGIN) as socket:
+            socket.receive_json()
+        self.assertEqual(1008, raised.exception.code)
+
     def test_unreadable_frames_are_reported_and_the_scan_goes_on(self):
         with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
             socket.send_bytes(b"not an image")

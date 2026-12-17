@@ -9,6 +9,13 @@ export interface ScanCard {
     basic_land: boolean
 }
 
+/** Where a copy scanned into a deck was taken from, to put it back on undo. */
+export interface ScanSource {
+    location_id: number | null
+    printing_id: string | null
+    foil: boolean
+}
+
 /** What a slot shows: nothing, a card not decided yet, a counted card, or a card sent to review. */
 export type SlotStatus = 'empty' | 'seen' | 'counted' | 'review'
 
@@ -26,7 +33,7 @@ export interface FrameMessage {
     height: number
     template: string | null
     slots: ScanSlot[]
-    added: { slot: number, entry_id: number, quantity: number, set_code: string | null, card: ScanCard }[]
+    added: { slot: number, entry_id: number, quantity: number, set_code: string | null, card: ScanCard, source: ScanSource | null }[]
     reviews: { slot: number, review_id: string, candidates: ScanCard[] }[]
 }
 
@@ -53,16 +60,27 @@ export type ScanMessage =
     | FrameMessage
     | { type: 'error', detail: string }
 
-/** The address of the scan socket on this host for a location (or none), scanning (with or without keeping printings) or checking the camera setup. */
-export function scanUrl(location: Pick<Location, 'protocol' | 'host'>, locationId: number | null,
-                        mode: 'scan' | 'setup' = 'scan', keepPrinting = false): string {
+/** Where a scan books its cards (a location or none, or a deck), and whether it scans or checks the camera setup. */
+export interface ScanTarget {
+    locationId: number | null
+    deckId: number | null
+    mode: 'scan' | 'setup'
+}
+
+/** The address of the scan socket on this host for a target; how cards are booked follows as a message once it is open (`scanSettings`). */
+export function scanUrl(location: Pick<Location, 'protocol' | 'host'>, target: ScanTarget): string {
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
     const params = new URLSearchParams()
-    if (locationId !== null) params.set('location', String(locationId))
-    if (mode === 'setup') params.set('mode', 'setup')
-    if (keepPrinting) params.set('printing', 'keep')
+    if (target.deckId !== null) params.set('deck', String(target.deckId))
+    else if (target.locationId !== null) params.set('location', String(target.locationId))
+    if (target.mode === 'setup') params.set('mode', 'setup')
     const query = params.toString()
     return `${scheme}://${location.host}/api/scan${query ? `?${query}` : ''}`
+}
+
+/** The message that sets how an open scan books cards: keeping printings or not, taking deck copies from the stock or not. */
+export function scanSettings(keepPrinting: boolean, fromStock: boolean): string {
+    return JSON.stringify({printing: keepPrinting ? 'keep' : 'none', stock: fromStock ? 'take' : 'add'})
 }
 
 /** The centre of a frame in a card's proportions, where the scan page draws its guide; the same area the backend searches when it finds no card edge. */

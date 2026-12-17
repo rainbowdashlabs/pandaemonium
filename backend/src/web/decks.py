@@ -6,11 +6,12 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, select
 
-from db.cards import Card, CardTag
+from db.cards import Card, CardTag, Printing
 from db.decks import Deck, DeckCard
 from services.analysis import TARGETS_FILE, Check, analyse, load_targets
 from services.card_list import CardMatcher, parse_list
-from services.collection import MAX_QUANTITY
+from services.collection import MAX_QUANTITY, CollectionRejected
+from services.deck_scan import Source, scan_into_deck, undo_deck_scan
 from services.deck_rules import check_deck, is_basic_land
 from services.decks import (DeckRejected, add_lines, change_card, check_format, deck_lines, export_text, move_card,
                             own_deck, ownership, rule_lines, set_card, touch)
@@ -18,7 +19,7 @@ from services.ids import as_uuid
 from services.suggestions import deck_colors, suggest
 from services.tag_catalogue import BY_NAME, TagKind
 from web.auth import CurrentUser, DatabaseSession
-from web.cards import CardSummary
+from web.cards import CardSummary, parse_uuid
 from web.settings import settings
 
 router = APIRouter(tags=["decks"])
@@ -235,6 +236,71 @@ def move_deck_card(deck_id: int, move: CardMove, user: CurrentUser, session: Dat
     session.flush()
     session.expire_all()
     return deck_detail(session, deck)
+
+
+class ScanSource(BaseModel):
+    location_id: int | None = None
+    printing_id: str | None = None
+    foil: bool = False
+
+
+class DeckScanUndo(BaseModel):
+    entry_id: int
+    source: ScanSource | None = None
+
+
+class DeckScanPick(BaseModel):
+    oracle_id: str
+    printing_id: str | None = None
+    from_stock: bool = True
+
+
+class DeckScanResult(BaseModel):
+    entry_id: int
+    quantity: int
+    set_code: str | None
+    source: ScanSource | None
+
+
+@router.post("/decks/{deck_id}/scan", status_code=201)
+def scan_into_deck_route(deck_id: int, pick: DeckScanPick, user: CurrentUser, session: DatabaseSession) -> DeckScanResult:
+    """
+    Puts a card picked from the scan's review list into the deck as a scan would (see
+    `scan_into_deck`): onto the main board and to the deck's location, taken from the stock if wanted.
+    """
+    deck = own_or_404(session, user.id, deck_id)
+    card = session.get(Card, parse_uuid(pick.oracle_id))
+    if card is None:
+        raise HTTPException(status_code=404, detail="card.notFound")
+    printing = session.get(Printing, as_uuid(pick.printing_id)) if pick.printing_id and as_uuid(pick.printing_id) else None
+    if pick.printing_id and (printing is None or printing.oracle_id != card.oracle_id):
+        raise HTTPException(status_code=400, detail="collection.printing")
+    try:
+        scanned = scan_into_deck(session, user.id, deck, card.oracle_id, printing.scryfall_id if printing else None,
+                                 pick.from_stock)
+    except DeckRejected as rejected:
+        raise _rejected(rejected)
+    except CollectionRejected as rejected:
+        raise HTTPException(status_code=404 if str(rejected).endswith("notFound") else 400, detail=str(rejected))
+    booked = session.get(Printing, scanned.entry.printing_id) if scanned.entry.printing_id else None
+    source = scanned.source
+    return DeckScanResult(entry_id=scanned.entry.id, quantity=scanned.entry.quantity,
+                          set_code=booked.set_code if booked else None,
+                          source=ScanSource(location_id=source.location_id, printing_id=source.printing_id,
+                                            foil=source.foil) if source else None)
+
+
+@router.post("/decks/{deck_id}/scan-undo", status_code=204)
+def undo_deck_scan_route(deck_id: int, undo: DeckScanUndo, user: CurrentUser, session: DatabaseSession) -> None:
+    """Takes back one card scanned into the deck: one copy less in the deck and at its location, the copy back where it came from."""
+    source = Source(undo.source.location_id, as_uuid(undo.source.printing_id) if undo.source.printing_id else None,
+                    undo.source.foil) if undo.source else None
+    try:
+        undo_deck_scan(session, user.id, deck_id, undo.entry_id, source)
+    except DeckRejected as rejected:
+        raise _rejected(rejected)
+    except CollectionRejected as rejected:
+        raise HTTPException(status_code=404 if str(rejected).endswith("notFound") else 400, detail=str(rejected))
 
 
 @router.post("/decks/{deck_id}/import")
