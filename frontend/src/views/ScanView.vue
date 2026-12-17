@@ -4,6 +4,7 @@ import {ApiError} from '../api/client'
 import {addToCollection, changeEntry, fetchLocations, type Location} from '../api/collection'
 import LocationSelect from '../components/collection/LocationSelect.vue'
 import CheckStatus from '../components/checks/CheckStatus.vue'
+import CardFinder from '../components/scan/CardFinder.vue'
 import {containPlacement, type Outline, slotOutlines} from '../components/scan/overlay'
 import {placeOf, type Review, ReviewBoard} from '../components/scan/reviews'
 import {
@@ -273,22 +274,32 @@ async function undo(entry: Added) {
 }
 
 /** Books the card picked in a review like a scan: into the collection at the review's location, or into its deck. */
-async function choose(review: Review, card: ScanCard) {
-    const printingId = keepPrinting.value || card.basic_land ? card.printing_id : null
+/** Books one card picked by hand like a scan: into the deck (taken from the stock if wanted) or into the collection at the location; returns whether it worked. */
+async function book(card: ScanCard, printingId: string | null, locationId: number | null, deckId: number | null): Promise<boolean> {
     try {
-        if (review.deckId !== null) {
-            const result = await scanIntoDeck(review.deckId, card.oracle_id, printingId, fromStock.value)
+        if (deckId !== null) {
+            const result = await scanIntoDeck(deckId, card.oracle_id, printingId, fromStock.value)
             added.value.unshift({entryId: result.entry_id, quantity: result.quantity, card, setCode: result.set_code,
-                deckId: review.deckId, source: result.source, undone: false})
+                deckId, source: result.source, undone: false})
         } else {
-            const entry = await addToCollection({oracle_id: card.oracle_id, quantity: 1, location_id: review.locationId,
+            const entry = await addToCollection({oracle_id: card.oracle_id, quantity: 1, location_id: locationId,
                 foil: false, printing_id: printingId ?? undefined})
             added.value.unshift({entryId: entry.id, quantity: entry.quantity, card, setCode: entry.set_code, deckId: null,
                 source: null, undone: false})
         }
-        reviews.value = reviews.value.filter(other => other.id !== review.id)
+        if (sound.value && audio) beep(audio)
+        return true
     } catch (failure) {
         toast.add({title: errorMessage(failure), color: 'error'})
+        return false
+    }
+}
+
+/** Books the card picked in a review like a scan, at the review's location or into its deck. */
+async function choose(review: Review, card: ScanCard) {
+    const printingId = keepPrinting.value || card.basic_land ? card.printing_id : null
+    if (await book(card, printingId, review.locationId, review.deckId)) {
+        reviews.value = reviews.value.filter(other => other.id !== review.id)
     }
 }
 
@@ -396,6 +407,10 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-else class="flex flex-col gap-4">
+        <section class="flex flex-col gap-2">
+          <h2 class="eyebrow m-0">{{ t('scan.findTitle') }}</h2>
+          <CardFinder :choose-printing="keepPrinting" @pick="(card, printingId) => book(card, printingId, location, deck)"/>
+        </section>
         <section v-if="reviews.length" class="flex flex-col gap-2">
           <h2 class="eyebrow m-0">{{ t('scan.reviewTitle', {count: reviews.length}) }}</h2>
           <UCard v-for="review in reviews" :key="review.id">
