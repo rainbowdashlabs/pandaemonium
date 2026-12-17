@@ -51,7 +51,8 @@ def evaluate_recognition(folder: str, ocr: bool) -> int:
             if not reader.load():
                 print("The OCR model could not be loaded.", file=sys.stderr)
                 return 1
-            names = NameCheck(reader, settings.recognition_min_margin, settings.ocr_min_similarity)
+            names = NameCheck(reader, settings.recognition_min_margin, settings.ocr_min_similarity,
+                              settings.ocr_strong_similarity)
         print(report(evaluate(session, embedder, path, names)))
     return 0
 

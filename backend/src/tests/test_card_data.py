@@ -1,6 +1,7 @@
 import tempfile
 import threading
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -68,6 +69,22 @@ class CardImportTest(DatabaseTestCase):
         images = dict(self.session.execute(select(Printing.scryfall_id, Printing.image_normal)).all())
         self.assertIsNone(images[entries[0]["id"]])
         self.assertIsNotNone(images[entries[1]["id"]])
+
+    def test_printings_bring_their_prices_and_cards_the_cheapest(self):
+        self.import_all()
+        ring = self.session.get(Printing, "11111111-1111-1111-1111-111111111111")
+        self.assertEqual((Decimal("1.50"), Decimal("3.00"), Decimal("1.80"), None),
+                         (ring.price_eur, ring.price_eur_foil, ring.price_usd, ring.price_usd_foil))
+        self.assertIsNone(self.session.get(Printing, "22222222-2222-2222-2222-222222222222").price_usd)
+        self.assertEqual(Decimal("1.50"), self.session.get(Card, SOL_RING).price_eur)
+        self.assertIsNone(self.session.get(Card, DELVER).price_eur)
+
+    def test_german_printings_take_the_prices_of_their_english_twin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
+        german = self.session.get(Printing, GERMAN_ELVES)
+        self.assertEqual((Decimal("0.20"), Decimal("0.80")), (german.price_eur, german.price_eur_foil))
+        self.assertIsNone(self.session.get(Printing, GERMAN_DELVER).price_eur)
 
     def test_the_older_json_array_files_still_import(self):
         self.assertEqual({"cards": 3, "printings": 4}, self.import_all(FakeScryfall(json_lines=False)))

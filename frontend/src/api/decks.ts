@@ -81,8 +81,8 @@ export interface DeckScanResult {
 }
 
 /** Puts a card picked from the scan's review list into the deck, as a scan would. */
-export const scanIntoDeck = (id: number, oracleId: string, printingId: string | null, fromStock: boolean) =>
-    request<DeckScanResult>('POST', `/decks/${id}/scan`, {oracle_id: oracleId, printing_id: printingId, from_stock: fromStock})
+export const scanIntoDeck = (id: number, oracleId: string, printingId: string | null, fromStock: boolean, foil = false) =>
+    request<DeckScanResult>('POST', `/decks/${id}/scan`, {oracle_id: oracleId, printing_id: printingId, from_stock: fromStock, foil})
 
 /** Takes back one card scanned into the deck: one copy less there and the copy back where it came from. */
 export const undoDeckScan = (id: number, entryId: number, source: ScanSource | null) =>
@@ -151,5 +151,41 @@ export interface Analysis {
     synergy: number | null
     checks: AnalysisCheck[]
 }
+
+/** A card a combo uses, with the copies the collection holds. */
+export interface ComboCard {
+    oracle_id: string | null
+    name: string
+    owned: number
+}
+
+/** A combo from Commander Spellbook and the cards the deck lacks for it. */
+export interface Combo {
+    id: string
+    cards: ComboCard[]
+    results: string[]
+    description: string
+    link: string
+    missing: ComboCard[]
+}
+
+/** The deck's combos, and those one card would complete; `available` is false when Commander Spellbook cannot be asked. */
+export interface Combos {
+    available: boolean
+    included: Combo[]
+    almost: Combo[]
+}
+
+export const fetchCombos = (id: number) => request<Combos>('GET', `/decks/${id}/combos`)
+
+/** A card the user's other decks often play next to this deck's cards. */
+export interface Together {
+    card: CardSummary
+    score: number
+    decks: number
+    owned: number
+}
+
+export const fetchTogether = (id: number) => request<Together[]>('GET', `/decks/${id}/together`)
 
 export const fetchAnalysis = (id: number) => request<Analysis>('GET', `/decks/${id}/analysis`)

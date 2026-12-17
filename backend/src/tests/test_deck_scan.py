@@ -51,7 +51,10 @@ class DeckScanTest(DatabaseTestCase):
         self.session.flush()
         add_cards(self.session, self.user_id, SOL_RING, 2, box.id, LEA, foil=True)
         add_cards(self.session, self.user_id, SOL_RING, 3, None, None)
-        scanned = scan_into_deck(self.session, self.user_id, self.deck, SOL_RING, LEA, from_stock=True)
+        plain = scan_into_deck(self.session, self.user_id, self.deck, SOL_RING, LEA, from_stock=True)
+        self.assertEqual(Source(None, None, False), plain.source)
+        undo_deck_scan(self.session, self.user_id, self.deck.id, plain.entry.id, plain.source)
+        scanned = scan_into_deck(self.session, self.user_id, self.deck, SOL_RING, LEA, from_stock=True, foil=True)
         self.assertEqual(Source(box.id, LEA, True), scanned.source)
         deck_place = self.deck.location_id
         self.assertEqual({(box.id, LEA, True, 1), (None, None, False, 3), (deck_place, LEA, True, 1)}, self.entries())

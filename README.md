@@ -27,6 +27,8 @@ Postgres database with the [pgvector](https://github.com/pgvector/pgvector) exte
 | `RECOGNITION_MIN_MARGIN` | `0.05` | How far the best card must lead the second for a scan to count as certain |
 | `OCR_ENABLED` | `true` | Read a card's name line (RapidOCR, on the CPU; its model, a few MB, is downloaded into `MODEL_DIR/rapidocr` once at start, and scanning works without OCR until it is ready) when the image alone is not enough: an uncertain match, or a printing with a twin in another language. A clearly read name decides the card and the printing's language |
 | `OCR_MIN_SIMILARITY` | `0.75` | How closely the read name must match a card name (ignoring case, spaces and punctuation) to decide |
+| `OCR_STRONG_SIMILARITY` | `0.9` | From this similarity a read title decides the card even against a confident image match (a clearly read name is very likely right) |
+| `COMBOS_ENABLED` | `true` | Show a deck's combos from Commander Spellbook in its analysis (the deck's card names are sent to commanderspellbook.com; answers are kept 24 h per card list, at most one request a second) |
 | `TEXT_SYNC_HOURS` | `24` | How often cards whose rules text is new or changed are added to the builder's text index; `0` switches it off |
 | `TEXT_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | fastembed text model the builder compares rules texts with; another model must make 384-number vectors |
 | `ANALYSIS_TARGETS` | built-in `config/analysis.toml` | Path to an own copy of the deck analysis targets |
@@ -74,7 +76,8 @@ colour balance; print a new one.
 
 Scans book cards without a printing by default, so reprints with the same artwork share one entry;
 the scan page's "Druck merken" switch (remembered per browser) books the most similar printing
-instead. Basic lands always keep their printing, to show which artworks one owns. In the
+instead. Basic lands always keep their printing, to show which artworks one owns. A webcam cannot
+tell foil reliably, so the "Foil" switch books scanned and picked cards as foil while it is on. In the
 collection, "Drucke zusammenfassen" merges a card's entries at one location into one without a
 printing (foil stays apart).
 
@@ -82,6 +85,18 @@ The scan page can scan into a deck instead of a location: each card goes onto th
 board and to a location of the deck's own (made on first use, named after the deck). With "Aus dem
 Fundus nehmen" (on by default) a copy already in the collection, outside every deck's location, is
 moved there instead of adding a new one; undo puts it back.
+
+Prices come with the card import from Scryfall's bulk data (EUR from Cardmarket's trend, USD from
+TCGplayer, as of the last import). A card's price is its cheapest EUR printing; collection rows
+use their printing's price (foil where foil), the collection shows its total value, a deck its
+price and the price of the copies the collection does not hold, and the builder's buy list a sum.
+
+A deck's analysis also lists its combos from Commander Spellbook (and the combos one more card
+would complete) and the cards the user's own other decks often play together with its cards; other
+users' decks are not used.
+Printings in other languages take the prices of their English twin, which Scryfall prices instead.
+After upgrading, prices appear with the next card import (start it under "Kartendaten" to have them
+at once).
 
 A phone can film instead of the computer's camera: "Handy koppeln" on the scan page shows a QR code
 (valid 10 minutes) for `/handy/<token>`, which the phone opens without signing in. The phone only

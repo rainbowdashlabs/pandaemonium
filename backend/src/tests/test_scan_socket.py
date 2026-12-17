@@ -135,6 +135,17 @@ class ScanSocketTest(DatabaseTestCase):
         entries = self.alice.get("/api/collection").json()["entries"]
         self.assertEqual([(GERMAN_ELVES, "de")], [(entry["printing_id"], entry["lang"]) for entry in entries])
 
+    def test_the_foil_switch_books_foil_copies(self):
+        with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
+            socket.send_text('{"foil": "yes"}')
+            added = []
+            for _ in range(3):
+                socket.send_bytes(self.elves)
+                added += socket.receive_json()["added"]
+        self.assertEqual([True], [card["foil"] for card in added])
+        entries = self.alice.get("/api/collection").json()["entries"]
+        self.assertEqual([(LLANOWAR, True)], [(entry["card"]["oracle_id"], entry["foil"]) for entry in entries])
+
     def test_unreadable_frames_are_reported_and_the_scan_goes_on(self):
         with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
             socket.send_bytes(b"not an image")

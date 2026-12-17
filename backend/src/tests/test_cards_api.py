@@ -43,6 +43,10 @@ class CardsApiTest(DatabaseTestCase):
 
     def test_cards_are_found_by_their_german_name(self):
         self.assertEqual(["Llanowar Elves"], self.names(q="elfen von"))
+        found = self.client.get("/api/cards", params={"q": "elfen von"}).json()["cards"][0]
+        self.assertEqual("Elfen von Llanowar", found["printed_name"])
+        self.assertIsNone(self.client.get("/api/cards", params={"q": "llanowar"}).json()["cards"][0]["printed_name"])
+        self.assertEqual("Delver of Secrets // Insectile Aberration", self.names(q="geheimnissucher")[0])
         self.assertEqual(["Delver of Secrets // Insectile Aberration"], self.names(q="geheimnis"))
         self.assertEqual([], self.names(q="ソル"))
         self.assertEqual([], self.names(q="ge"))
@@ -74,6 +78,10 @@ class CardsApiTest(DatabaseTestCase):
         self.assertEqual(["ramp"], detail["tags"])
         sol = self.client.get(f"/api/cards/{SOL_RING}").json()
         self.assertEqual(["c21", "lea"], [printing["set_code"] for printing in sol["printings"]])
+        self.assertEqual([(1.5, 3.0, 1.8, None), (900.0, None, None, None)],
+                         [(printing["price_eur"], printing["price_eur_foil"], printing["price_usd"], printing["price_usd_foil"])
+                          for printing in sol["printings"]])
+        self.assertEqual(1.5, sol["price_eur"])
         self.assertEqual([("en", None), ("de", "Elfen von Llanowar")],
                          [(printing["lang"], printing["printed_name"]) for printing in detail["printings"]])
         self.assertEqual("{T}: Add {C}{C}.", sol["oracle_text"])

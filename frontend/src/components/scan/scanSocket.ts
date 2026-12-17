@@ -34,7 +34,7 @@ export interface FrameMessage {
     height: number
     template: string | null
     slots: ScanSlot[]
-    added: { slot: number, entry_id: number, quantity: number, set_code: string | null, card: ScanCard, source: ScanSource | null }[]
+    added: { slot: number, entry_id: number, quantity: number, set_code: string | null, foil: boolean, card: ScanCard, source: ScanSource | null }[]
     reviews: { slot: number, review_id: string, candidates: ScanCard[] }[]
 }
 
@@ -79,9 +79,9 @@ export function scanUrl(location: Pick<Location, 'protocol' | 'host'>, target: S
     return `${scheme}://${location.host}/api/scan${query ? `?${query}` : ''}`
 }
 
-/** The message that sets how an open scan books cards: keeping printings or not, taking deck copies from the stock or not. */
-export function scanSettings(keepPrinting: boolean, fromStock: boolean): string {
-    return JSON.stringify({printing: keepPrinting ? 'keep' : 'none', stock: fromStock ? 'take' : 'add'})
+/** The message that sets how an open scan books cards: keeping printings or not, taking deck copies from the stock or not, as foil or not. */
+export function scanSettings(keepPrinting: boolean, fromStock: boolean, foil = false): string {
+    return JSON.stringify({printing: keepPrinting ? 'keep' : 'none', stock: fromStock ? 'take' : 'add', foil: foil ? 'yes' : 'no'})
 }
 
 /** The centre of a frame in a card's proportions, where the scan page draws its guide; the same area the backend searches when it finds no card edge. */

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {cardsPrice, formatEuro} from '../../api/prices'
 import {computed, ref} from 'vue'
 import {applyProposal, groupPicks, type Pick, type Proposal, proposeCards} from '../../api/builder'
 import type {Deck} from '../../api/decks'
@@ -119,9 +120,13 @@ async function apply() {
       <section v-if="proposal.buy.length" class="flex flex-col gap-1">
         <h3 class="eyebrow m-0">{{ t('builder.buyTitle') }}</h3>
         <p class="m-0 text-sm text-muted">{{ t('builder.buyHint') }}</p>
+        <p class="m-0 text-sm" :title="t('prices.source')">
+          {{ t('builder.buyPrice', {total: formatEuro(cardsPrice(proposal.buy.map(pick => pick.card)))}) }}
+        </p>
         <div class="flex flex-wrap gap-1.5">
           <UButton v-for="pick in proposal.buy" :key="pick.card.oracle_id" size="xs" color="neutral" variant="outline"
-                   :label="pick.card.name" @click="emit('show', pick.card.oracle_id)"/>
+                   :label="pick.card.price_eur !== null ? `${pick.card.name} · ${formatEuro(pick.card.price_eur)}` : pick.card.name"
+                   @click="emit('show', pick.card.oracle_id)"/>
         </div>
       </section>
     </template>

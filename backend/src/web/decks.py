@@ -1,17 +1,20 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, select
 
 from db.cards import Card, CardTag, Printing
+from db.collection import CollectionEntry
 from db.decks import Deck, DeckCard
 from services.analysis import TARGETS_FILE, Check, analyse, load_targets
 from services.card_list import CardMatcher, parse_list
 from services.collection import MAX_QUANTITY, CollectionRejected
+from services.combos import Combo, ComboCard, ComboError, ComboFinder
 from services.deck_scan import Source, scan_into_deck, undo_deck_scan
+from services.together import played_together
 from services.deck_rules import check_deck, is_basic_land
 from services.decks import (DeckRejected, add_lines, change_card, check_format, deck_lines, export_text, move_card,
                             own_deck, ownership, rule_lines, set_card, touch)
@@ -253,6 +256,7 @@ class DeckScanPick(BaseModel):
     oracle_id: str
     printing_id: str | None = None
     from_stock: bool = True
+    foil: bool = False
 
 
 class DeckScanResult(BaseModel):
@@ -277,7 +281,7 @@ def scan_into_deck_route(deck_id: int, pick: DeckScanPick, user: CurrentUser, se
         raise HTTPException(status_code=400, detail="collection.printing")
     try:
         scanned = scan_into_deck(session, user.id, deck, card.oracle_id, printing.scryfall_id if printing else None,
-                                 pick.from_stock)
+                                 pick.from_stock, pick.foil)
     except DeckRejected as rejected:
         raise _rejected(rejected)
     except CollectionRejected as rejected:
@@ -384,3 +388,73 @@ def analyse_deck(deck_id: int, user: CurrentUser, session: DatabaseSession) -> A
     return AnalysisView(curve=result.curve, average_mana_value=result.average_mana_value, lands=result.lands,
                         spells=result.spells, roles=result.roles, sources=result.sources, pips=result.pips,
                         synergy=result.synergy, checks=checks)
+
+
+class ComboCardView(BaseModel):
+    oracle_id: str | None
+    name: str
+    owned: int = 0
+
+
+class ComboView(BaseModel):
+    id: str
+    cards: list[ComboCardView]
+    results: list[str]
+    description: str
+    link: str
+    missing: list[ComboCardView]
+
+
+class CombosView(BaseModel):
+    available: bool
+    included: list[ComboView]
+    almost: list[ComboView]
+
+
+@router.get("/decks/{deck_id}/combos")
+def deck_combos(deck_id: int, request: Request, user: CurrentUser, session: DatabaseSession) -> CombosView:
+    """
+    The combos the deck holds and those it lacks one card for, from Commander Spellbook; each
+    missing card says how many copies the user's collection holds. `available` is false while
+    combos are switched off or Commander Spellbook cannot answer.
+    """
+    deck = own_or_404(session, user.id, deck_id)
+    finder: ComboFinder | None = getattr(request.app.state, "combo_finder", None)
+    if finder is None:
+        return CombosView(available=False, included=[], almost=[])
+    rows = deck_lines(session, deck)
+    commanders = [ComboCard(card.oracle_id, card.name) for line, card in rows if line.board == "commander"]
+    main = [ComboCard(card.oracle_id, card.name) for line, card in rows if line.board == "main"]
+    try:
+        report = finder.find(commanders, main)
+    except ComboError:
+        return CombosView(available=False, included=[], almost=[])
+    wanted = {card.oracle_id for combo in report.almost for card in combo.missing if card.oracle_id}
+    owned = dict(session.execute(
+        select(CollectionEntry.oracle_id, func.sum(CollectionEntry.quantity))
+        .where(CollectionEntry.user_id == user.id, CollectionEntry.oracle_id.in_(wanted))
+        .group_by(CollectionEntry.oracle_id)).all()) if wanted else {}
+
+    def view(combo: Combo) -> ComboView:
+        def card(entry: ComboCard) -> ComboCardView:
+            return ComboCardView(oracle_id=entry.oracle_id, name=entry.name, owned=int(owned.get(entry.oracle_id, 0)))
+        return ComboView(id=combo.id, cards=[card(entry) for entry in combo.cards], results=combo.results,
+                         description=combo.description, link=combo.link, missing=[card(entry) for entry in combo.missing])
+
+    return CombosView(available=True, included=[view(combo) for combo in report.included],
+                      almost=[view(combo) for combo in report.almost])
+
+
+class TogetherView(BaseModel):
+    card: CardSummary
+    score: float
+    decks: int
+    owned: int
+
+
+@router.get("/decks/{deck_id}/together")
+def deck_together(deck_id: int, user: CurrentUser, session: DatabaseSession) -> list[TogetherView]:
+    """Cards the user's other decks often play together with this deck's cards, best first (see `played_together`)."""
+    deck = own_or_404(session, user.id, deck_id)
+    return [TogetherView(card=CardSummary.of(entry.card), score=entry.score, decks=entry.decks, owned=entry.owned)
+            for entry in played_together(session, deck)]

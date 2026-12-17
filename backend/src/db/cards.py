@@ -1,6 +1,7 @@
 from datetime import date, datetime
+from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, Uuid
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, Uuid
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.orm import Mapped, mapped_column
@@ -34,6 +35,7 @@ class Card(Base):
     edhrec_rank: Mapped[int | None] = mapped_column(Integer)
     image_normal: Mapped[str | None] = mapped_column(Text)
     image_art_crop: Mapped[str | None] = mapped_column(Text)
+    price_eur: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
@@ -56,6 +58,10 @@ class Printing(Base):
     released_at: Mapped[date | None] = mapped_column(Date)
     image_normal: Mapped[str | None] = mapped_column(Text)
     image_art_crop: Mapped[str | None] = mapped_column(Text)
+    price_eur: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    price_eur_foil: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    price_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    price_usd_foil: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (

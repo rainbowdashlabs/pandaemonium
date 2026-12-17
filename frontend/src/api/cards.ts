@@ -10,6 +10,8 @@ export interface CardSummary {
     color_identity: string[]
     image_normal: string | null
     image_art_crop: string | null
+    price_eur: number | null
+    printed_name?: string | null
 }
 
 export interface Printing {
@@ -20,6 +22,10 @@ export interface Printing {
     image_normal: string | null
     lang: string
     printed_name: string | null
+    price_eur: number | null
+    price_eur_foil: number | null
+    price_usd: number | null
+    price_usd_foil: number | null
 }
 
 /** A card with everything the detail view shows. */

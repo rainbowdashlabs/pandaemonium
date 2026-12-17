@@ -73,18 +73,19 @@ def _candidate(candidate: Candidate) -> dict:
 
 @dataclass
 class Booking:
-    """How the scan books cards: keeping printings or not, and, into a deck, taking copies from the stock or not."""
+    """How the scan books cards: keeping printings or not, as foil or not, and, into a deck, taking copies from the stock or not."""
 
     keep_printing: bool = False
     from_stock: bool = True
+    foil: bool = False
 
 
-SETTINGS_VALUES = {"printing": ("keep", "none"), "stock": ("take", "add")}
+SETTINGS_VALUES = {"printing": ("keep", "none"), "stock": ("take", "add"), "foil": ("yes", "no")}
 
 
 def apply_settings(text: str | None, booking: Booking) -> bool:
     """
-    Applies a text message such as `{"printing": "keep" | "none", "stock": "take" | "add"}` to the
+    Applies a text message such as `{"printing": "keep" | "none", "stock": "take" | "add", "foil": "yes" | "no"}` to the
     booking; False (and nothing changed) for anything else.
     """
     try:
@@ -98,6 +99,8 @@ def apply_settings(text: str | None, booking: Booking) -> bool:
         booking.keep_printing = message["printing"] == "keep"
     if "stock" in message:
         booking.from_stock = message["stock"] == "take"
+    if "foil" in message:
+        booking.foil = message["foil"] == "yes"
     return True
 
 
@@ -111,18 +114,18 @@ def query_id(value: str | None) -> int | None:
 
 
 def _book(session, user_id: int, location_id: int | None, deck_id: int | None, best: Candidate,
-          printing_id: str | None, from_stock: bool) -> dict:
+          printing_id: str | None, booking: Booking) -> dict:
     """Books one accepted card and returns its part of the `added` list."""
     if deck_id is None:
-        entry = add_cards(session, user_id, best.oracle_id, 1, location_id, printing_id)
+        entry = add_cards(session, user_id, best.oracle_id, 1, location_id, printing_id, booking.foil)
         source = None
     else:
         scanned = scan_into_deck(session, user_id, own_deck(session, user_id, deck_id), best.oracle_id, printing_id,
-                                 from_stock)
+                                 booking.from_stock, booking.foil)
         entry, source = scanned.entry, scanned.source
     printing = session.get(Printing, entry.printing_id) if entry.printing_id else None
     return {"entry_id": entry.id, "quantity": entry.quantity, "set_code": printing.set_code if printing else None,
-            "card": _candidate(best),
+            "card": _candidate(best), "foil": entry.foil,
             "source": {"location_id": source.location_id, "printing_id": source.printing_id, "foil": source.foil}
             if source else None}
 
@@ -202,7 +205,7 @@ def _scan_recognised(user_id: int, location_id: int | None, deck_id: int | None,
             if decision.event == ScanEvent.ACCEPTED:
                 best = decision.candidates[0]
                 printing_id = best.printing_id if booking.keep_printing or best.basic_land else None
-                added.append(_book(session, user_id, location_id, deck_id, best, printing_id, booking.from_stock)
+                added.append(_book(session, user_id, location_id, deck_id, best, printing_id, booking)
                              | {"slot": decision.slot})
             else:
                 reviews.append({"slot": decision.slot, "review_id": str(uuid.uuid4()),
@@ -244,7 +247,8 @@ async def scan(websocket: WebSocket) -> None:
     `printing=keep` (basic lands always keep theirs). With `deck` (an id) cards go into that deck
     and to its location instead, taken from the stock unless `stock=add`; each `added` item then
     names where its copy came from (`source`, for undoing). A text message
-    `{"printing": "keep" | "none", "stock": "take" | "add"}` switches these mid-scan without losing
+    `{"printing": "keep" | "none", "stock": "take" | "add", "foil": "yes" | "no"}` switches these (and
+    whether cards are booked as foil) mid-scan without losing
     which cards were counted. With `mode=setup` nothing is scanned: each frame of an
     empty scan sheet is answered with the camera setup checks (`setup`). The session must be signed in and the page served from
     this host or an allowed origin; each frame checks the session again, so a sign-out or

@@ -212,3 +212,21 @@ class CollectionTest(DatabaseTestCase):
             sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
         entry = self.add(self.alice, LLANOWAR, printing_id=GERMAN_ELVES)
         self.assertEqual(("de", "Elfen von Llanowar", "Llanowar Elves"), (entry["lang"], entry["printed_name"], entry["card"]["name"]))
+
+    def test_entries_and_the_collection_carry_their_value(self):
+        self.add(self.alice, SOL_RING, printing_id="11111111-1111-1111-1111-111111111111", quantity=2)
+        self.add(self.alice, SOL_RING, printing_id="11111111-1111-1111-1111-111111111111", foil=True)
+        self.add(self.alice, SOL_RING)
+        self.add(self.alice, DELVER)
+        page = self.alice.get("/api/collection").json()
+        prices = sorted(((entry["quantity"], entry["foil"], entry["printing_id"] is not None, entry["price_eur"])
+                         for entry in page["entries"]), key=str)
+        self.assertEqual(sorted([(2, False, True, 1.5), (1, True, True, 3.0), (1, False, False, 1.5), (1, False, False, None)],
+                                key=str), prices)
+        self.assertEqual(7.5, page["total_value_eur"])
+        self.add(self.alice, SOL_RING, printing_id="22222222-2222-2222-2222-222222222222", foil=True)
+        foil_without_price = next(entry for entry in self.alice.get("/api/collection").json()["entries"]
+                                  if entry["foil"] and entry["printing_id"] == "22222222-2222-2222-2222-222222222222")
+        self.assertEqual(1.5, foil_without_price["price_eur"])
+        ring = next(entry for entry in page["entries"] if entry["card"]["name"] == "Sol Ring")
+        self.assertEqual(1.5, ring["card"]["price_eur"])

@@ -3,9 +3,10 @@ import type {CardSummary, Printing} from '../../api/cards'
 import {asScanned, needsPrinting} from './finder'
 
 const RING: CardSummary = {oracle_id: 'o', name: 'Sol Ring', mana_cost: '{1}', mana_value: 1, type_line: 'Artifact',
-    color_identity: [], image_normal: 'card.jpg', image_art_crop: null}
+    color_identity: [], image_normal: 'card.jpg', image_art_crop: null, price_eur: null}
 const GERMAN: Printing = {scryfall_id: 'p', set_code: 'c21', set_name: 'Commander 2021', collector_number: '263',
-    image_normal: 'de.jpg', lang: 'de', printed_name: 'Sol-Ring'}
+    image_normal: 'de.jpg', lang: 'de', printed_name: 'Sol-Ring', price_eur: null,
+    price_eur_foil: null, price_usd: null, price_usd_foil: null}
 
 describe('needsPrinting', () => {
     it('asks for a printing when printings are kept or for a basic land', () => {

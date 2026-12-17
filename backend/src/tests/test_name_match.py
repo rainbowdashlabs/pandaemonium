@@ -88,10 +88,14 @@ class NameCheckTest(DatabaseTestCase):
         result, _ = self.refine("Sol Ring", Recognition(None, [ELVES_EN, RING], 0.01))
         self.assertEqual([SOL_RING, LLANOWAR], [entry.oracle_id for entry in result.candidates])
 
-    def test_a_card_the_image_missed_goes_first_for_review(self):
+    def test_a_card_the_image_missed_counts_when_its_title_is_read_clearly(self):
         result, _ = self.refine("Geheimnissucher", Recognition(None, [ELVES_EN, RING], 0.01))
         self.assertEqual([DELVER, LLANOWAR], [entry.oracle_id for entry in result.candidates])
-        self.assertEqual(("de", 0.0), (result.candidates[0].lang, result.margin))
+        self.assertEqual(("de", 0.05), (result.candidates[0].lang, result.margin))
+
+    def test_a_card_the_image_missed_goes_to_review_on_a_weaker_read(self):
+        result, _ = self.refine("Geheimsucher", Recognition(None, [ELVES_EN, RING], 0.01))
+        self.assertEqual((DELVER, 0.0), (result.candidates[0].oracle_id, result.margin))
 
     def test_a_certain_card_without_twins_is_not_read(self):
         result, reader = self.refine("Geheimnissucher", Recognition(None, [RING, ELVES_EN], 0.2))
@@ -102,8 +106,13 @@ class NameCheckTest(DatabaseTestCase):
         self.assertEqual(1, reader.reads)
         self.assertEqual((GERMAN_ELVES, 0.2), (result.candidates[0].printing_id, result.margin))
 
-    def test_a_certain_card_is_never_overruled_by_the_read_name(self):
+    def test_a_clearly_read_title_overrules_a_certain_image(self):
         result, _ = self.refine("Sol Ring", Recognition(None, [ELVES_EN, RING], 0.2))
+        self.assertEqual([SOL_RING, LLANOWAR], [entry.oracle_id for entry in result.candidates])
+        self.assertEqual(0.2, result.margin)
+
+    def test_a_weak_read_does_not_overrule_a_certain_image(self):
+        result, _ = self.refine("Sol Rinq x", Recognition(None, [ELVES_EN, RING], 0.2))
         self.assertEqual([LLANOWAR, SOL_RING], [entry.oracle_id for entry in result.candidates])
         self.assertEqual("en", result.candidates[0].lang)
 
