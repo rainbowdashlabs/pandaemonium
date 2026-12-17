@@ -84,7 +84,7 @@ class TemplateGeometryTest(unittest.TestCase):
         image[30:90, 30:90] = cv2.resize((1 - cells) * 255, (60, 60), interpolation=cv2.INTER_NEAREST)
         detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50))
         _, ids, _ = detector.detectMarkers(image)
-        self.assertEqual([[13]], ids.tolist())
+        self.assertEqual([13], ids.ravel().tolist())
 
 
 class TemplateApiTest(DatabaseTestCase):
