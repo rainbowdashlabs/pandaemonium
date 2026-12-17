@@ -12,7 +12,7 @@ SLOT_MARGIN_MM = 2.0
 PATCH_INSET_MM = 3.0
 EMPTY_INSET_MM = 4.0
 EMPTY_STD = 25.0
-EMPTY_EDGE_SHARE = 0.02
+EMPTY_EDGE_SHARE = 0.015
 MIN_BALANCE_SPAN = 40.0
 GREY_RANGE = (0.2, 0.8)
 
@@ -24,17 +24,20 @@ _detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(ARUCO_DICT
 class Balance:
     """
     Per colour channel, the level of the sheet's black patch and of its white paper, as the camera
-    sees them, and whether they are plausible: every channel spans at least MIN_BALANCE_SPAN, and
-    the grey patch lies within GREY_RANGE of that span. A hand or shadow over the patches fails
-    this, and then `apply` leaves images as they are.
+    sees them, and whether they are plausible: all patches lie inside the frame, every channel
+    spans at least MIN_BALANCE_SPAN, and the grey patch lies within GREY_RANGE of that span. A
+    hand or shadow over the patches fails this, and then `apply` leaves images as they are.
     """
 
     black: np.ndarray
     white: np.ndarray
     grey: np.ndarray
+    in_frame: bool = True
 
     @property
     def plausible(self) -> bool:
+        if not self.in_frame:
+            return False
         span = self.white - self.black
         if np.any(span < MIN_BALANCE_SPAN):
             return False
@@ -98,7 +101,8 @@ def _patch_mean(frame: np.ndarray, homography: np.ndarray, rect: Rect) -> np.nda
     return rectify(frame, homography, inner, (24, 24)).reshape(-1, 3).astype(np.float32).mean(axis=0)
 
 
-def _project(homography: np.ndarray, points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+def project(homography: np.ndarray, points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Sheet millimetres to frame pixels."""
     projected = cv2.perspectiveTransform(np.array([points], np.float32), homography)[0]
     return [(float(x), float(y)) for x, y in projected]
 
@@ -107,10 +111,11 @@ def is_empty(image: np.ndarray) -> bool:
     """
     Whether a slot image shows bare paper: almost no structure (low spread of grey values and few
     edges). Judged by evenness rather than brightness, so a slot far from the lamp still counts as
-    empty, and a light card with a white border still counts as a card.
+    empty, and a light card with a white border still counts as a card. A 5 × 5 blur first takes
+    out a webcam's sensor noise, which on dim paper otherwise reads as edges.
     """
     grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    edges = cv2.Canny(cv2.GaussianBlur(grey, (3, 3), 0), 40, 120)
+    edges = cv2.Canny(cv2.GaussianBlur(grey, (5, 5), 0), 40, 120)
     return float(grey.std()) < EMPTY_STD and float((edges > 0).mean()) < EMPTY_EDGE_SHARE
 
 
@@ -160,9 +165,13 @@ def find_sheet(frame: np.ndarray) -> FoundSheet | None:
     homography, _ = cv2.findHomography(sheet_points, frame_points, cv2.RANSAC, 4.0)
     if homography is None:
         return None
+    height, width = frame.shape[:2]
+    patch_corners = [point for patch in (template.white, template.grey, template.black)
+                     for point in project(homography, patch.corners())]
+    in_frame = all(0 <= x < width and 0 <= y < height for x, y in patch_corners)
     balance = Balance(black=_patch_mean(frame, homography, template.black),
                       white=_patch_mean(frame, homography, template.white),
-                      grey=_patch_mean(frame, homography, template.grey))
+                      grey=_patch_mean(frame, homography, template.grey), in_frame=in_frame)
     slots = []
     for rect in template.slots:
         inner = Rect(rect.x + EMPTY_INSET_MM, rect.y + EMPTY_INSET_MM, rect.width - 2 * EMPTY_INSET_MM,
@@ -171,5 +180,5 @@ def find_sheet(frame: np.ndarray) -> FoundSheet | None:
         padded = Rect(rect.x - SLOT_MARGIN_MM, rect.y - SLOT_MARGIN_MM, rect.width + 2 * SLOT_MARGIN_MM,
                       rect.height + 2 * SLOT_MARGIN_MM)
         image = balance.apply(rectify(frame, homography, padded, (CARD_WIDTH, CARD_HEIGHT))) if occupied else None
-        slots.append(Slot(corners=_project(homography, padded.corners()), occupied=occupied, image=image))
+        slots.append(Slot(corners=project(homography, padded.corners()), occupied=occupied, image=image))
     return FoundSheet(template=template, homography=homography, markers=len(markers), balance=balance, slots=slots)

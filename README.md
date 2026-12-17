@@ -61,6 +61,13 @@ in front of the camera to the collection; a card counts again only after it left
 Browsers allow the camera only on HTTPS or on localhost, and the proxy must pass WebSocket upgrades
 through (Traefik does by default).
 
+For steadier results, print a scan sheet (scan page → "Vorlage drucken", at 100 %): ArUco markers
+locate the sheet and its card slots exactly, and its white, grey and black patches balance the
+colours of every frame. The single sheet holds one card, the grid six (landscape). The scan page's
+setup mode checks distance, tilt, sharpness, light and glare on an empty sheet before scanning.
+Single sheets printed before the colour patches moved between the markers still work, but without
+colour balance; print a new one.
+
 To measure recognition on your own photos, put them into a folder, each named after the card it
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
 `docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and

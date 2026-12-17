@@ -3,7 +3,7 @@ import numpy as np
 
 from recognition.templates import Rect, Template, marker_cells
 
-PAPER = (250, 250, 250)
+PAPER = (235, 235, 235)
 
 
 def _box(rect: Rect, scale: float) -> tuple[tuple[int, int], tuple[int, int]]:
@@ -52,3 +52,24 @@ def photograph(sheet: np.ndarray, size: tuple[int, int] = (1280, 720), tilt: flo
     if blur:
         frame = cv2.GaussianBlur(frame, (blur, blur), 0)
     return frame
+
+
+def photograph_at_angle(sheet: np.ndarray, degrees: float, size: tuple[int, int] = (1600, 900),
+                        focal_share: float = 0.9, fill: float = 0.8) -> np.ndarray:
+    """
+    The sheet seen by a pinhole camera (focal length `focal_share` of the frame width) tilted by
+    `degrees` about the sheet's horizontal axis, at the distance where the sheet fills `fill` of
+    the frame height when seen straight on.
+    """
+    width, height = size
+    sheet_height, sheet_width = sheet.shape[:2]
+    focal = focal_share * width
+    camera = np.array([[focal, 0, width / 2], [0, focal, height / 2], [0, 0, 1]], np.float64)
+    half_w, half_h = sheet_width / 2, sheet_height / 2
+    world = np.array([[-half_w, -half_h, 0], [half_w, -half_h, 0], [half_w, half_h, 0], [-half_w, half_h, 0]], np.float64)
+    distance = focal * sheet_height / (fill * height)
+    rotation = cv2.Rodrigues(np.array([np.radians(degrees), 0, 0], np.float64))[0]
+    image, _ = cv2.projectPoints(world, cv2.Rodrigues(rotation)[0], np.array([0, 0, distance], np.float64), camera, None)
+    source = np.float32([[0, 0], [sheet_width, 0], [sheet_width, sheet_height], [0, sheet_height]])
+    matrix = cv2.getPerspectiveTransform(source, image.reshape(4, 2).astype(np.float32))
+    return cv2.warpPerspective(sheet, matrix, size, borderValue=(60, 60, 60))

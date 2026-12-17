@@ -3,7 +3,7 @@ import unittest
 import cv2
 import numpy as np
 
-from recognition.sheet import find_sheet, is_empty
+from recognition.sheet import Balance, find_sheet, is_empty
 from recognition.templates import GRID, SINGLE
 from tests.recognition_fixtures import card_image
 from tests.sheet_fixtures import photograph, render_sheet
@@ -43,8 +43,9 @@ class SheetDetectionTest(unittest.TestCase):
 
     def test_a_hand_over_the_patches_leaves_the_colours_as_they_are(self):
         sheet = render_sheet(SINGLE, {0: card_image(1)})
-        patches = SINGLE.white
-        sheet[int(patches.y * 4) - 8:int((patches.y + patches.height) * 4) + 8, :] = (90, 120, 170)
+        left, right = SINGLE.white, SINGLE.black
+        sheet[int(left.y * 4) - 4:int((left.y + left.height) * 4) + 4,
+              int(left.x * 4) - 4:int((right.x + right.width) * 4) + 4] = (90, 120, 170)
         found = find_sheet(photograph(sheet))
         self.assertFalse(found.balance.plausible)
         self.assertTrue(found.slots[0].occupied)
@@ -57,6 +58,20 @@ class SheetDetectionTest(unittest.TestCase):
                 top, bottom = int(rect.y * 4), int((rect.y + rect.height) * 4)
                 sheet[top:bottom, int(rect.x * 4):int((rect.x + rect.width) * 4)] = 250
         self.assertIsNone(find_sheet(photograph(sheet)))
+
+    def test_sensor_noise_on_an_empty_slot_is_not_a_card(self):
+        rng = np.random.default_rng(3)
+        paper = np.clip(rng.normal(200, 8, (80, 55, 3)), 0, 255).astype(np.uint8)
+        self.assertTrue(is_empty(paper))
+
+    def test_patches_outside_the_frame_disable_the_balance(self):
+        balance = Balance(black=np.float32([10, 10, 10]), white=np.float32([240, 240, 240]),
+                          grey=np.float32([120, 120, 120]))
+        self.assertTrue(balance.plausible)
+        outside = Balance(black=balance.black, white=balance.white, grey=balance.grey, in_frame=False)
+        self.assertFalse(outside.plausible)
+        image = np.full((4, 4, 3), 100, np.uint8)
+        self.assertTrue(np.array_equal(image, outside.apply(image)))
 
     def test_a_covered_marker_is_tolerated_but_two_are_not(self):
         sheet = render_sheet(SINGLE, {0: card_image(1)})

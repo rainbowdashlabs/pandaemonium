@@ -13,7 +13,9 @@ from services.card_data import sync_cards
 from tests.auth_client import app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
 from tests.recognition_fixtures import IMAGE_SEEDS, FakeEmbedder, card_image, index_fixture_printings, photographed
+from recognition.templates import GRID
 from tests.scryfall_fixtures import LLANOWAR, FakeScryfall
+from tests.sheet_fixtures import photograph as photograph_sheet, render_sheet
 from web.settings import settings
 
 ORIGIN = {"origin": "http://testserver"}
@@ -126,3 +128,16 @@ class ScanSocketTest(DatabaseTestCase):
             with self.alice.websocket_connect("/api/scan", headers={"origin": "https://cards.example"}) as socket:
                 socket.send_bytes(self.elves)
                 self.assertEqual("frame", socket.receive_json()["type"])
+
+    def test_setup_mode_answers_with_checks_and_adds_nothing(self):
+        frame = cv2.imencode(".jpg", photograph_sheet(render_sheet(GRID, {}), size=(1600, 900), tilt=0.03))[1].tobytes()
+        with self.alice.websocket_connect("/api/scan?mode=setup", headers=ORIGIN) as socket:
+            socket.send_bytes(frame)
+            message = socket.receive_json()
+            socket.send_bytes(self.elves)
+            missing = socket.receive_json()
+        self.assertEqual("setup", message["type"])
+        self.assertTrue(message["ready"], message["checks"])
+        self.assertEqual(6, len(message["slots"]))
+        self.assertEqual([{"code": "setup.sheet", "status": "bad", "params": {}}], missing["checks"])
+        self.assertEqual(0, self.alice.get("/api/collection").json()["total_entries"])

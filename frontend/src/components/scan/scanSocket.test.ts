@@ -5,6 +5,7 @@ describe('scan socket helpers', () => {
     it('builds the socket address from the page', () => {
         expect(scanUrl({protocol: 'https:', host: 'cards.example'}, 3)).toBe('wss://cards.example/api/scan?location=3')
         expect(scanUrl({protocol: 'http:', host: 'localhost:5173'}, null)).toBe('ws://localhost:5173/api/scan')
+        expect(scanUrl({protocol: 'http:', host: 'h'}, 2, 'setup')).toBe('ws://h/api/scan?location=2&mode=setup')
     })
 
     it('puts the guide in the centre in card proportions', () => {

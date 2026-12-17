@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session
 from db.cards import Card, Printing, PrintingEmbedding
 from recognition.detection import find_card, guide_crop
 from recognition.embedding import Embedder
-from recognition.sheet import find_sheet
+from recognition.sheet import FoundSheet, find_sheet
 
 NEIGHBOURS = 200
+EDGE_SEARCH_WIDTH = 960
 CARDS = 3
 
 
@@ -84,12 +85,19 @@ def recognise_image(session: Session, embedder: Embedder, image: np.ndarray,
     return Recognition(corners=corners, candidates=candidates, margin=margin)
 
 
+def recognise_slots(session: Session, embedder: Embedder, sheet: FoundSheet) -> list[Recognition]:
+    """One recognition per slot of a found sheet, in slot order; an empty slot yields no candidates."""
+    return [recognise_image(session, embedder, slot.image, slot.corners) if slot.occupied
+            else Recognition(corners=slot.corners, candidates=[], margin=0.0) for slot in sheet.slots]
+
+
 def recognise(session: Session, embedder: Embedder, frame: np.ndarray) -> Recognition:
     """
     Recognises the card in a camera frame. On a scan sheet the markers locate the slots exactly
     and the sheet's patches balance the colours: the first slot holding a card is searched, and a
     sheet with empty slots only yields no candidates. Without a sheet the card's edges are searched
-    (or the guide frame's centre is taken when no edge stands out).
+    (or the guide frame's centre is taken when no edge stands out) on the frame scaled down to
+    EDGE_SEARCH_WIDTH, the size the edge search is tuned for; corners refer to the full frame.
     """
     sheet = find_sheet(frame)
     if sheet is not None:
@@ -97,6 +105,10 @@ def recognise(session: Session, embedder: Embedder, frame: np.ndarray) -> Recogn
         if not occupied:
             return Recognition(corners=sheet.slots[0].corners, candidates=[], margin=0.0)
         return recognise_image(session, embedder, occupied[0].image, occupied[0].corners)
-    detected = find_card(frame)
-    return recognise_image(session, embedder, detected.image if detected else guide_crop(frame),
-                           detected.corners if detected else None)
+    scale = min(1.0, EDGE_SEARCH_WIDTH / frame.shape[1])
+    small = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else frame
+    detected = find_card(small)
+    if detected is None:
+        return recognise_image(session, embedder, guide_crop(small), None)
+    corners = [(x / scale, y / scale) for x, y in detected.corners]
+    return recognise_image(session, embedder, detected.image, corners)

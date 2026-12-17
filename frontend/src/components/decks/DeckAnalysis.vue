@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CheckStatus from '../checks/CheckStatus.vue'
 import {computed, ref, watch} from 'vue'
 import type {CardSummary} from '../../api/cards'
 import {type Analysis, type AnalysisCheck, type Deck, fetchAnalysis} from '../../api/decks'
@@ -16,13 +17,6 @@ const emit = defineEmits<{ add: [card: CardSummary] }>()
 
 const analysis = ref<Analysis | null>(null)
 const error = ref('')
-
-const STATUS = {
-    ok: {text: 'text-success', icon: 'i-lucide-circle-check'},
-    warn: {text: 'text-warning', icon: 'i-lucide-circle-alert'},
-    bad: {text: 'text-error', icon: 'i-lucide-circle-x'},
-    info: {text: 'text-muted', icon: 'i-lucide-info'},
-} as const
 
 let latestRequest = 0
 
@@ -98,12 +92,7 @@ function checkText(check: AnalysisCheck): string {
         <h3 class="eyebrow m-0">{{ t('analysis.checks') }}</h3>
         <ul class="m-0 flex list-none flex-col divide-y divide-default rounded-md border border-default p-0">
           <li v-for="(check, index) in analysis.checks" :key="index" class="flex flex-col gap-2 px-3 py-2">
-            <div class="flex items-start gap-2">
-              <UIcon :name="STATUS[check.status].icon" class="mt-0.5 size-5 shrink-0" :class="STATUS[check.status].text"/>
-              <span>
-                <span class="sr-only">{{ t(`analysis.status.${check.status}`) }}: </span>{{ checkText(check) }}
-              </span>
-            </div>
+            <CheckStatus :status="check.status" labels="analysis.status">{{ checkText(check) }}</CheckStatus>
             <div v-if="check.suggestions.length" class="flex flex-col gap-1 pl-7">
               <span class="text-xs text-muted">{{ t('analysis.fromCollection') }}</span>
               <div class="flex flex-wrap gap-1.5">

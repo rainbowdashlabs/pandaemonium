@@ -90,6 +90,18 @@ export default {
         addedTitle: 'Hinzugefügt ({count})',
         nothingYet: 'Noch keine Karte erkannt.',
         undo: 'Rückgängig',
+        toSetup: 'Kamera einrichten',
+        toScan: 'Zum Scannen',
+        setupTitle: 'Kamera einrichten',
+        setupIntro: 'Leg eine leere Scanvorlage hin. Die App prüft Abstand, Winkel, Schärfe, Licht und Spiegelungen; sind alle Punkte grün, kann es losgehen.',
+        setupStart: 'Starte die Kamera, dann erscheinen die Prüfungen.',
+        setupDone: 'Scannen starten',
+        status: {
+            ok: 'passt',
+            warn: 'knapp',
+            bad: 'Problem',
+            info: 'Hinweis',
+        },
     },
     decks: {
         title: 'Decks',
@@ -175,6 +187,46 @@ export default {
                 noSpells: 'Noch keine Zauber, deshalb keine Aussage zu den Mechaniken.',
             },
             ownership: 'Sammlung: fehlt ganz oder teilweise: {missing}, auch in anderen Decks verplant: {shared}.',
+        },
+        setup: {
+            sheet: {
+                ok: 'Vorlage: alle {total} Markierungen im Bild.',
+                problem: 'Vorlage: {found} von {total} Markierungen im Bild. Alle Ecken der Vorlage müssen zu sehen sein.',
+                missing: 'Keine Vorlage im Bild. Leg eine Scanvorlage hin und richte die Kamera darauf.',
+            },
+            distance: {
+                ok: 'Abstand: passt ({pixels} Pixel je Kartenfeld).',
+                problem: 'Abstand: Ein Kartenfeld ist nur {pixels} Pixel breit. Näher herangehen; es reicht, wenn die Markierungen im Bild sind.',
+            },
+            tilt: {
+                ok: 'Winkel: Die Kamera blickt gerade genug auf das Blatt (etwa {degrees}°).',
+                problem: 'Winkel: Die Kamera blickt etwa {degrees}° schräg auf das Blatt. Möglichst gerade von oben filmen.',
+            },
+            sharpness: {
+                ok: 'Schärfe: Das Bild ist scharf.',
+                problem: 'Schärfe: Das Bild ist unscharf. Den Fokus prüfen oder den Abstand ändern.',
+            },
+            brightness: {
+                ok: 'Licht: Das Papier ist gut ausgeleuchtet.',
+            },
+            dark: {
+                warn: 'Licht: etwas dunkel. Mehr Licht hilft der Erkennung.',
+                problem: 'Licht: Zu dunkel. Mehr Licht oder eine hellere Lampe.',
+            },
+            bright: {
+                warn: 'Licht: Das Papier ist fast überstrahlt. Etwas weniger direktes Licht.',
+                problem: 'Licht: Das Papier ist überstrahlt. Weniger direktes Licht.',
+            },
+            patches: {
+                problem: 'Farbfelder: verdeckt oder nicht im Bild. Ohne sie gibt es keinen Weißabgleich; die ganze Vorlage ins Bild nehmen.',
+            },
+            glare: {
+                ok: 'Spiegelung: keine.',
+                problem: 'Spiegelung: {percent} % eines Felds sind überstrahlt. Das Licht seitlich stellen, nicht von oben.',
+            },
+            cast: {
+                ok: 'Farbstich erkannt: Der Weißabgleich an der Vorlage gleicht ihn aus.',
+            },
         },
     },
     builder: {

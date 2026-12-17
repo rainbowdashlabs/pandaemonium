@@ -36,7 +36,8 @@ class Marker:
 class Template:
     """
     A printable A4 sheet: its size, the markers that locate it in a camera image, the card slots,
-    the white, grey and black reference patches for the colour balance, a 50 mm scale bar to check
+    the white, grey and black reference patches for the colour balance (inside the markers' frame,
+    so whenever the camera sees the markers it sees the patches), a 50 mm scale bar to check
     that the printer kept the size, and the baseline of the title (TITLE_SIZE mm high, a hint of
     HINT_SIZE mm HINT_OFFSET mm below it).
     """
@@ -62,7 +63,7 @@ SINGLE = Template(
     markers=(Marker(0, _square(40, 46)), Marker(1, _square(150, 46)), Marker(2, _square(150, 182)),
              Marker(3, _square(40, 182))),
     slots=(Rect(73.5, 80.0, CARD_WIDTH_MM, CARD_HEIGHT_MM),),
-    white=_square(62, 218, 15), grey=_square(97.5, 218, 15), black=_square(133, 218, 15),
+    white=_square(75, 50, 12), grey=_square(90, 50, 12), black=_square(105, 50, 12),
     scale_bar=Rect(80, 250, 50, 3), title_at=(105, 28),
 )
 

@@ -8,6 +8,7 @@ from db.engine import SessionFactory
 from recognition.detection import decode_image
 from recognition.scan import ScanEvent, ScanTracker
 from recognition.search import Candidate, recognise
+from recognition.setup import assess
 from services.collection import CollectionRejected, add_cards, own_location
 from services.sessions import resolve_session
 from web.auth import COOKIE
@@ -98,6 +99,17 @@ def _scan_frame(user_id: int, location_id: int | None, data: bytes, embedder, tr
         return message
 
 
+def _setup_frame(data: bytes) -> dict:
+    """Checks the camera setup on one frame of an empty scan sheet and returns the message for the scan page."""
+    frame = decode_image(data)
+    if frame is None:
+        return {"type": "error", "detail": "recognition.unreadable"}
+    setup = assess(frame)
+    return {"type": "setup", "ready": setup.ready, "width": frame.shape[1], "height": frame.shape[0],
+            "slots": setup.slots,
+            "checks": [{"code": check.code, "status": check.status, "params": check.params} for check in setup.checks]}
+
+
 @router.websocket("/scan")
 async def scan(websocket: WebSocket) -> None:
     """
@@ -105,7 +117,8 @@ async def scan(websocket: WebSocket) -> None:
     one JSON message per frame back: where the card is and what it looks like (`frame`), a card
     just added to the collection at the session's location (`added`), or a card to choose by hand
     (`review`), or why a frame could not be handled (`error`). The location is the query parameter
-    `location` (an id; missing for none). The session must be signed in and the page served from
+    `location` (an id; missing for none). With `mode=setup` nothing is scanned: each frame of an
+    empty scan sheet is answered with the camera setup checks (`setup`). The session must be signed in and the page served from
     this host or an allowed origin; each frame checks the session again, so a sign-out or
     deactivation ends the scan. A text message ends it as well.
     """
@@ -122,6 +135,7 @@ async def scan(websocket: WebSocket) -> None:
         await websocket.close(code=POLICY_VIOLATION)
         return
     await websocket.accept()
+    setup = websocket.query_params.get("mode") == "setup"
     tracker = ScanTracker(settings.recognition_min_margin)
     embedder = websocket.app.state.embedder
     try:
@@ -139,6 +153,10 @@ async def scan(websocket: WebSocket) -> None:
             if await run_in_threadpool(_signed_in_user_id, websocket) != user_id:
                 await websocket.close(code=POLICY_VIOLATION)
                 return
-            await websocket.send_json(await run_in_threadpool(_scan_frame, user_id, location_id, data, embedder, tracker))
+            if setup:
+                await websocket.send_json(await run_in_threadpool(_setup_frame, data))
+            else:
+                await websocket.send_json(await run_in_threadpool(_scan_frame, user_id, location_id, data, embedder,
+                                                                  tracker))
     except WebSocketDisconnect:
         return

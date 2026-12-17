@@ -3,11 +3,13 @@ import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {ApiError} from '../api/client'
 import {addToCollection, changeEntry, fetchLocations, type Location} from '../api/collection'
 import LocationSelect from '../components/collection/LocationSelect.vue'
-import {beep, guideRect, type ScanCard, type ScanMessage, scanUrl} from '../components/scan/scanSocket'
-import {t} from '../i18n'
+import CheckStatus from '../components/checks/CheckStatus.vue'
+import {containPlacement} from '../components/scan/overlay'
+import {beep, guideRect, type ScanCard, type ScanMessage, scanUrl, type SetupMessage} from '../components/scan/scanSocket'
+import {i18n, t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
 
-const MAX_WIDTH = 960
+const MAX_WIDTH = 1600
 const FRAME_INTERVAL_MS = 333
 const toast = useToast()
 
@@ -34,6 +36,8 @@ const best = ref<ScanCard | null>(null)
 const added = ref<Added[]>([])
 const reviews = ref<Review[]>([])
 const sound = ref(true)
+const mode = ref<'scan' | 'setup'>('scan')
+const setup = ref<SetupMessage | null>(null)
 
 let stream: MediaStream | null = null
 let socket: WebSocket | null = null
@@ -57,7 +61,7 @@ async function start() {
     let opened: MediaStream
     try {
         opened = await navigator.mediaDevices.getUserMedia({
-            video: {facingMode: 'environment', width: {ideal: 1280}, height: {ideal: 720}}, audio: false,
+            video: {facingMode: 'environment', width: {ideal: 1920}, height: {ideal: 1080}}, audio: false,
         })
     } catch {
         status.value = 'denied'
@@ -88,13 +92,14 @@ async function start() {
 }
 
 /**
- * Opens a socket for the current location; the handlers of a socket replaced by a newer one do
- * nothing, so switching the location keeps the scan running.
+ * Opens a socket for the current location and mode; the handlers of a socket replaced by a newer
+ * one do nothing, so switching the location or the mode keeps the camera running.
  */
 function connect() {
     closeSocket()
     waiting = false
-    const current = new WebSocket(scanUrl(window.location, location.value))
+    setup.value = null
+    const current = new WebSocket(scanUrl(window.location, location.value, mode.value))
     current.binaryType = 'arraybuffer'
     socket = current
     current.onopen = () => {
@@ -135,7 +140,7 @@ function releaseCamera() {
     if (video.value) video.value.srcObject = null
 }
 
-/** Sends the current camera picture, scaled down to MAX_WIDTH, unless the answer to the last one is still out. */
+/** Sends the current camera picture, scaled down to MAX_WIDTH, unless the answer to the last one is still out; larger frames give the slots of a scan sheet enough pixels. */
 async function sendFrame() {
     const element = video.value
     if (!running.value || waiting || !socket || socket.readyState !== WebSocket.OPEN) return
@@ -163,8 +168,13 @@ function handle(message: ScanMessage) {
         toast.add({title: errorMessage(new ApiError(400, message.detail)), color: 'error'})
         return
     }
+    if (message.type === 'setup') {
+        setup.value = message
+        draw(message.slots, message.width, message.height, false, message.ready ? '#22c55e' : '#f59e0b')
+        return
+    }
     best.value = message.best
-    draw(message.corners, message.width, message.height)
+    draw(message.corners ? [message.corners] : [], message.width, message.height, true, '#22c55e')
     if (message.type === 'added') {
         added.value.unshift({entryId: message.entry_id, quantity: message.quantity, card: message.card, undone: false})
         for (const entry of added.value) if (entry.entryId === message.entry_id) entry.quantity = message.quantity
@@ -175,8 +185,8 @@ function handle(message: ScanMessage) {
     }
 }
 
-/** Draws the guide frame and, when found, the card's outline over the video. */
-function draw(corners: [number, number][] | null, width: number, height: number) {
+/** Draws the outlines over the video (the card, or a sheet's slots), and the guide frame when scanning without a sheet. */
+function draw(outlines: [number, number][][], width: number, height: number, guideFrame: boolean, color: string) {
     const canvas = overlay.value
     const element = video.value
     if (!canvas || !element) return
@@ -185,21 +195,24 @@ function draw(corners: [number, number][] | null, width: number, height: number)
     const context = canvas.getContext('2d')
     if (!context) return
     context.clearRect(0, 0, canvas.width, canvas.height)
-    const scaleX = canvas.width / width
-    const scaleY = canvas.height / height
-    const guide = guideRect(width, height)
-    context.setLineDash([8, 8])
-    context.strokeStyle = 'rgba(255, 255, 255, 0.6)'
-    context.lineWidth = 2
-    context.strokeRect(guide.x * scaleX, guide.y * scaleY, guide.width * scaleX, guide.height * scaleY)
-    if (!corners) return
+    const {x: left, y: top, scale} = containPlacement(canvas.width, canvas.height, width, height)
+    const at = (x: number, y: number): [number, number] => [left + x * scale, top + y * scale]
+    if (guideFrame) {
+        const guide = guideRect(width, height)
+        context.setLineDash([8, 8])
+        context.strokeStyle = 'rgba(255, 255, 255, 0.6)'
+        context.lineWidth = 2
+        context.strokeRect(...at(guide.x, guide.y), guide.width * scale, guide.height * scale)
+    }
     context.setLineDash([])
-    context.strokeStyle = '#22c55e'
+    context.strokeStyle = color
     context.lineWidth = 4
-    context.beginPath()
-    corners.forEach(([x, y], index) => index === 0 ? context.moveTo(x * scaleX, y * scaleY) : context.lineTo(x * scaleX, y * scaleY))
-    context.closePath()
-    context.stroke()
+    for (const corners of outlines) {
+        context.beginPath()
+        corners.forEach(([x, y], index) => index === 0 ? context.moveTo(...at(x, y)) : context.lineTo(...at(x, y)))
+        context.closePath()
+        context.stroke()
+    }
 }
 
 function stop() {
@@ -236,9 +249,18 @@ function dismiss(review: Review) {
     reviews.value = reviews.value.filter(other => other.id !== review.id)
 }
 
-watch(location, () => {
+watch([location, mode], () => {
     if (running.value) connect()
 })
+
+/** The text of a setup check: what is fine, or what to change (a milder text for a warning where one exists); the sheet check has its own text for no sheet at all. */
+function checkText(check: SetupMessage['checks'][number]): string {
+    const base = `checks.${check.code}`
+    const variants = check.code === 'setup.sheet' && check.params.found === undefined ? ['missing']
+        : check.status === 'ok' || check.status === 'info' ? ['ok'] : [check.status, 'problem']
+    const key = variants.map(variant => `${base}.${variant}`).find(candidate => i18n.global.te(candidate))
+    return key ? t(key, check.params) : check.code
+}
 
 onMounted(async () => {
     try {
@@ -267,6 +289,8 @@ onBeforeUnmount(() => {
         </UFormField>
         <UButton v-if="!running" icon="i-lucide-camera" :loading="status === 'starting'" :label="t('scan.start')" @click="start"/>
         <UButton v-else icon="i-lucide-square" color="neutral" variant="outline" :label="t('scan.stop')" @click="stop"/>
+        <UButton :icon="mode === 'setup' ? 'i-lucide-scan-line' : 'i-lucide-settings-2'" color="neutral" variant="outline"
+                 :label="mode === 'setup' ? t('scan.toScan') : t('scan.toSetup')" @click="mode = mode === 'setup' ? 'scan' : 'setup'"/>
         <UButton to="/scannen/vorlage" icon="i-lucide-printer" color="neutral" variant="outline" :label="t('templates.link')"/>
         <UButton :icon="sound ? 'i-lucide-volume-2' : 'i-lucide-volume-x'" color="neutral" variant="ghost"
                  :aria-label="t('scan.sound')" :aria-pressed="sound" @click="sound = !sound"/>
@@ -278,8 +302,8 @@ onBeforeUnmount(() => {
     <UAlert v-if="status === 'closed'" color="warning" variant="subtle" :title="t('scan.closed')"/>
 
     <div class="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <div class="relative overflow-hidden rounded-md bg-black">
-        <video ref="video" class="block aspect-video w-full object-contain" muted playsinline/>
+      <div class="relative self-start overflow-hidden rounded-md bg-black">
+        <video ref="video" class="block w-full object-contain" :class="{'aspect-video': !running}" muted playsinline/>
         <canvas ref="overlay" class="pointer-events-none absolute inset-0 h-full w-full"/>
         <div v-if="running && best" class="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-sm text-white">
           {{ best.name }}
@@ -289,7 +313,19 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="flex flex-col gap-4">
+      <div v-if="mode === 'setup'" class="flex flex-col gap-3">
+        <h2 class="eyebrow m-0">{{ t('scan.setupTitle') }}</h2>
+        <p class="m-0 text-sm text-muted">{{ t('scan.setupIntro') }}</p>
+        <p v-if="!running" class="m-0 text-sm">{{ t('scan.setupStart') }}</p>
+        <ul v-else-if="setup" class="m-0 flex list-none flex-col gap-2 p-0">
+          <li v-for="check in setup.checks" :key="check.code">
+            <CheckStatus :status="check.status" labels="scan.status">{{ checkText(check) }}</CheckStatus>
+          </li>
+        </ul>
+        <UButton v-if="running && setup?.ready" icon="i-lucide-scan-line" :label="t('scan.setupDone')" class="self-start" @click="mode = 'scan'"/>
+      </div>
+
+      <div v-else class="flex flex-col gap-4">
         <section v-if="reviews.length" class="flex flex-col gap-2">
           <h2 class="eyebrow m-0">{{ t('scan.reviewTitle', {count: reviews.length}) }}</h2>
           <UCard v-for="review in reviews" :key="review.id">

@@ -36,6 +36,16 @@ class TemplateGeometryTest(unittest.TestCase):
                 for other in parts[index + 1:]:
                     self.assertFalse(overlaps(part, other), (template.name, part, other))
 
+    def test_patches_lie_inside_the_markers_frame(self):
+        for template in TEMPLATES.values():
+            left = min(marker.rect.x for marker in template.markers)
+            top = min(marker.rect.y for marker in template.markers)
+            right = max(marker.rect.x + marker.rect.width for marker in template.markers)
+            bottom = max(marker.rect.y + marker.rect.height for marker in template.markers)
+            for patch in (template.white, template.grey, template.black):
+                self.assertTrue(left <= patch.x and patch.x + patch.width <= right and top <= patch.y
+                                and patch.y + patch.height <= bottom, (template.name, patch))
+
     def test_markers_keep_a_quiet_zone_of_two_cells(self):
         def gap(a: Rect, b: Rect) -> float:
             dx = max(b.x - (a.x + a.width), a.x - (b.x + b.width), 0)
