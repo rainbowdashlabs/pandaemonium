@@ -93,7 +93,7 @@ onBeforeUnmount(() => clearTimeout(debounce))
               class="flex flex-col items-center gap-1 rounded-md border border-default p-1 text-center text-xs hover:border-primary focus-visible:outline-2 focus-visible:outline-primary"
               @click="pick(card)">
         <img v-if="card.image_normal" :src="card.image_normal" alt="" loading="lazy" class="w-full rounded-sm"/>
-        <span class="line-clamp-2">{{ card.name }}</span>
+        <span class="line-clamp-2">{{ card.printed_name ?? card.name }}</span>
       </button>
     </div>
   </div>

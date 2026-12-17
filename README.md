@@ -27,6 +27,7 @@ Postgres database with the [pgvector](https://github.com/pgvector/pgvector) exte
 | `RECOGNITION_MIN_MARGIN` | `0.05` | How far the best card must lead the second for a scan to count as certain |
 | `OCR_ENABLED` | `true` | Read a card's name line (RapidOCR, on the CPU; its model, a few MB, is downloaded into `MODEL_DIR/rapidocr` once at start, and scanning works without OCR until it is ready) when the image alone is not enough: an uncertain match, or a printing with a twin in another language. A clearly read name decides the card and the printing's language |
 | `OCR_MIN_SIMILARITY` | `0.75` | How closely the read name must match a card name (ignoring case, spaces and punctuation) to decide |
+| `OCR_STRONG_SIMILARITY` | `0.9` | From this similarity a read title decides the card even against a confident image match (a clearly read name is very likely right) |
 | `COMBOS_ENABLED` | `true` | Show a deck's combos from Commander Spellbook in its analysis (the deck's card names are sent to commanderspellbook.com; answers are kept 24 h per card list, at most one request a second) |
 | `TEXT_SYNC_HOURS` | `24` | How often cards whose rules text is new or changed are added to the builder's text index; `0` switches it off |
 | `TEXT_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | fastembed text model the builder compares rules texts with; another model must make 384-number vectors |

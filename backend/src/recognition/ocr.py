@@ -146,13 +146,18 @@ def _names_of(session: Session, oracle_ids: list[str]) -> list[tuple[str, str, s
 
 
 def _closest_names(session: Session, read: str) -> list[tuple[str, str, str]]:
-    """The NAME_POOL English and printed names closest to the read text by trigrams, closest first."""
-    session.execute(text(f"SET LOCAL pg_trgm.similarity_threshold = {TRIGRAM_THRESHOLD}"))
-    english = session.execute(select(Card.oracle_id, literal("en"), Card.name).where(Card.name.op("%")(read))
-                              .order_by(func.similarity(Card.name, read).desc()).limit(NAME_POOL)).all()
+    """
+    The NAME_POOL English and printed names closest to the read text by trigram word similarity,
+    closest first: the best matching stretch of a name counts, so the front face of a double-faced
+    card is found by its own name.
+    """
+    session.execute(text(f"SET LOCAL pg_trgm.word_similarity_threshold = {TRIGRAM_THRESHOLD}"))
+    needle = literal(read)
+    english = session.execute(select(Card.oracle_id, literal("en"), Card.name).where(needle.op("<%")(Card.name))
+                              .order_by(func.word_similarity(needle, Card.name).desc()).limit(NAME_POOL)).all()
     printed = session.execute(select(Printing.oracle_id, Printing.lang, Printing.printed_name)
-                              .where(Printing.printed_name.op("%")(read))
-                              .order_by(func.similarity(Printing.printed_name, read).desc()).limit(NAME_POOL)).all()
+                              .where(needle.op("<%")(Printing.printed_name))
+                              .order_by(func.word_similarity(needle, Printing.printed_name).desc()).limit(NAME_POOL)).all()
     return [*english, *printed]
 
 
@@ -188,9 +193,14 @@ class NameCheck:
 
     - When the best card does not lead by `min_margin`, a read name matching a card by
       `min_similarity` decides: a candidate of that name goes first and counts as certain, in the
-      printing of the language read; a card the image search missed goes first for review.
+      printing of the language read.
     - When the image is certain but its printing has a twin in another language with the same
-      artwork, the read only picks the language among the best card's own names; the card stays.
+      artwork (as nearly every printing has once German is imported; without a twin a certain
+      image is not read at all), the name line is read too: a name matching a card by `strong_similarity` (a clearly
+      read title is very likely right) decides the card as above, even against the image; a weaker
+      read only picks the language among the best card's own names.
+    - A card the image search missed but whose name was read by `strong_similarity` counts as
+      certain; with a weaker read it goes first for review.
 
     Otherwise the result stays as it was. One check belongs to one scan session: it remembers its
     CACHED_READS last reads, and reuses one only for a card image that looks the same (by a
@@ -198,10 +208,11 @@ class NameCheck:
     not on every frame, and no read passes to another card or another user.
     """
 
-    def __init__(self, reader: NameReader, min_margin: float, min_similarity: float):
+    def __init__(self, reader: NameReader, min_margin: float, min_similarity: float, strong_similarity: float = 0.9):
         self._reader = reader
         self._min_margin = min_margin
         self._min_similarity = min_similarity
+        self._strong_similarity = strong_similarity
         self._reads: list[tuple[str, np.ndarray, str]] = []
 
     def refine(self, session: Session, recognition: Recognition, image: np.ndarray) -> Recognition:
@@ -209,26 +220,29 @@ class NameCheck:
         if not recognition.candidates:
             return recognition
         best = recognition.candidates[0]
-        if recognition.margin >= self._min_margin:
-            if not self._has_twin(session, best):
-                return recognition
-            match = _best(self._read(image, best.oracle_id), _names_of(session, [best.oracle_id]), prefer_lang=best.lang)
-            if match is None or match.similarity < self._min_similarity:
-                return recognition
-            return replace(recognition, candidates=[in_language(session, best, match.lang), *recognition.candidates[1:]])
-        match = match_name(session, self._read(image, best.oracle_id),
-                           [candidate.oracle_id for candidate in recognition.candidates])
+        certain = recognition.margin >= self._min_margin
+        if certain and not self._has_twin(session, best):
+            return recognition
+        read = self._read(image, best.oracle_id)
+        match = match_name(session, read, [candidate.oracle_id for candidate in recognition.candidates])
         if match is None or match.similarity < self._min_similarity:
             return recognition
+        strong = match.similarity >= self._strong_similarity
+        if certain and not strong:
+            own = _best(read, _names_of(session, [best.oracle_id]), prefer_lang=best.lang)
+            if own is None or own.similarity < self._min_similarity:
+                return recognition
+            return replace(recognition, candidates=[in_language(session, best, own.lang), *recognition.candidates[1:]])
         known = [candidate for candidate in recognition.candidates if candidate.oracle_id == match.oracle_id]
         if known:
             first = in_language(session, known[0], match.lang)
             others = [candidate for candidate in recognition.candidates if candidate.oracle_id != match.oracle_id]
-            return replace(recognition, candidates=[first, *others], margin=self._min_margin)
+            return replace(recognition, candidates=[first, *others], margin=max(recognition.margin, self._min_margin))
         found = candidate_of(session, match.oracle_id, match.lang)
         if found is None:
             return recognition
-        return replace(recognition, candidates=[found, *recognition.candidates][:len(recognition.candidates)], margin=0.0)
+        return replace(recognition, candidates=[found, *recognition.candidates][:len(recognition.candidates)],
+                       margin=self._min_margin if strong else 0.0)
 
     def _read(self, image: np.ndarray, seen_as: str) -> str:
         """

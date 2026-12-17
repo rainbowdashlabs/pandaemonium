@@ -11,6 +11,7 @@ export interface CardSummary {
     image_normal: string | null
     image_art_crop: string | null
     price_eur: number | null
+    printed_name?: string | null
 }
 
 export interface Printing {

@@ -95,8 +95,9 @@ onMounted(async () => {
         <img v-if="card.image_normal" :src="card.image_normal" :alt="card.name" loading="lazy"
              class="aspect-[488/680] w-full rounded-[4.75%/3.5%] bg-elevated object-cover transition group-hover:brightness-110"/>
         <div v-else class="flex aspect-[488/680] w-full items-center justify-center rounded-md bg-elevated p-2 text-center text-sm">
-          {{ card.name }}
+          {{ card.printed_name ?? card.name }}
         </div>
+        <span v-if="card.printed_name" class="block truncate text-center text-xs text-muted">{{ card.printed_name }}</span>
       </button>
     </div>
 

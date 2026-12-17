@@ -43,6 +43,10 @@ class CardsApiTest(DatabaseTestCase):
 
     def test_cards_are_found_by_their_german_name(self):
         self.assertEqual(["Llanowar Elves"], self.names(q="elfen von"))
+        found = self.client.get("/api/cards", params={"q": "elfen von"}).json()["cards"][0]
+        self.assertEqual("Elfen von Llanowar", found["printed_name"])
+        self.assertIsNone(self.client.get("/api/cards", params={"q": "llanowar"}).json()["cards"][0]["printed_name"])
+        self.assertEqual("Delver of Secrets // Insectile Aberration", self.names(q="geheimnissucher")[0])
         self.assertEqual(["Delver of Secrets // Insectile Aberration"], self.names(q="geheimnis"))
         self.assertEqual([], self.names(q="ソル"))
         self.assertEqual([], self.names(q="ge"))

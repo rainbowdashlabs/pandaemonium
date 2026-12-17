@@ -37,7 +37,8 @@ def name_check(state) -> NameCheck | None:
     reader = getattr(state, "name_reader", None)
     if reader is None:
         return None
-    return NameCheck(reader, settings.recognition_min_margin, settings.ocr_min_similarity)
+    return NameCheck(reader, settings.recognition_min_margin, settings.ocr_min_similarity,
+                     settings.ocr_strong_similarity)
 
 
 @router.post("/recognition")

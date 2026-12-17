@@ -73,8 +73,8 @@ function add(card: CardSummary) {
             <button type="button" class="flex w-full items-center gap-3 rounded-md p-1.5 text-left hover:bg-elevated" @click="add(card)">
               <img v-if="card.image_art_crop" :src="card.image_art_crop" alt="" class="h-9 w-12 rounded-sm object-cover"/>
               <span class="flex flex-col">
-                <span class="font-medium">{{ card.name }}</span>
-                <span class="text-xs text-muted">{{ card.type_line }}</span>
+                <span class="font-medium">{{ card.printed_name ?? card.name }}</span>
+                <span class="text-xs text-muted"><template v-if="card.printed_name">{{ card.name }} · </template>{{ card.type_line }}</span>
               </span>
               <UIcon name="i-lucide-plus" class="ml-auto size-5 text-muted"/>
             </button>
