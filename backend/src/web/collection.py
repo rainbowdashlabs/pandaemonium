@@ -1,9 +1,10 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 
 from db.cards import Card, Printing
@@ -43,12 +44,14 @@ class EntryView(BaseModel):
     set_code: str | None
     lang: str | None = None
     printed_name: str | None = None
+    price_eur: float | None = None
     updated_at: datetime
 
 
 class EntryPage(BaseModel):
     total_entries: int
     total_cards: int
+    total_value_eur: float = 0.0
     entries: list[EntryView]
 
 
@@ -155,12 +158,25 @@ def delete_location(location_id: int, user: CurrentUser, session: DatabaseSessio
     session.delete(location)
 
 
+def unit_price(entry: CollectionEntry, card: Card, printing: Printing | None) -> Decimal | None:
+    """
+    The price of one copy of an entry: of its printing in its finish, else (no printing, or no
+    price for it) the card's cheapest price.
+    """
+    own = None if printing is None else (printing.price_eur_foil if entry.foil else printing.price_eur)
+    return own if own is not None else card.price_eur
+
+
+UNIT_PRICE = func.coalesce(case((CollectionEntry.foil, Printing.price_eur_foil), else_=Printing.price_eur), Card.price_eur)
+
+
 def _entry_view(entry: CollectionEntry, card: Card, location: Location | None, printing: Printing | None) -> EntryView:
     return EntryView(id=entry.id, card=CardSummary.of(card), quantity=entry.quantity, foil=entry.foil,
                      location_id=entry.location_id, location=location.name if location else None,
                      printing_id=entry.printing_id, set_code=printing.set_code if printing else None,
                      lang=printing.lang if printing else None,
                      printed_name=printing.printed_name if printing else None,
+                     price_eur=float(price) if (price := unit_price(entry, card, printing)) is not None else None,
                      updated_at=entry.updated_at)
 
 
@@ -176,7 +192,8 @@ def list_collection(
 ) -> EntryPage:
     """
     The user's collection, by card name, filtered like the card search plus by location (`none`
-    for cards without one). The totals count entries and copies of the whole filtered collection.
+    for cards without one). The totals count entries, copies and their value in EUR (see
+    `unit_price`; copies without a known price count nothing) of the whole filtered collection.
     """
     conditions = [CollectionEntry.user_id == user.id]
     if q.strip():
@@ -193,14 +210,17 @@ def list_collection(
     def joined(statement):
         return statement.join(Card, Card.oracle_id == CollectionEntry.oracle_id).where(*conditions)
 
-    totals = session.execute(joined(select(func.count(), func.coalesce(func.sum(CollectionEntry.quantity), 0))
-                                    .select_from(CollectionEntry))).one()
+    totals = session.execute(joined(select(
+        func.count(), func.coalesce(func.sum(CollectionEntry.quantity), 0),
+        func.coalesce(func.sum(CollectionEntry.quantity * UNIT_PRICE), 0)).select_from(CollectionEntry))
+        .outerjoin(Printing, Printing.scryfall_id == CollectionEntry.printing_id)).one()
     rows = session.execute(
         joined(select(CollectionEntry, Card, Location, Printing).select_from(CollectionEntry))
         .outerjoin(Location, Location.id == CollectionEntry.location_id)
         .outerjoin(Printing, Printing.scryfall_id == CollectionEntry.printing_id)
         .order_by(Card.name, CollectionEntry.id).limit(limit).offset(offset)).all()
-    return EntryPage(total_entries=totals[0], total_cards=totals[1], entries=[_entry_view(*row) for row in rows])
+    return EntryPage(total_entries=totals[0], total_cards=totals[1], total_value_eur=float(totals[2]),
+                     entries=[_entry_view(*row) for row in rows])
 
 
 @router.post("/collection", status_code=201)

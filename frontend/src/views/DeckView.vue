@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {deckPrice, formatEuro} from '../api/prices'
 import {useConfirm} from '@emberbox/ui'
 import {computed, onMounted, ref} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
@@ -49,6 +50,7 @@ const commanderIdentity = computed(() => {
     return 'WUBRG'.split('').filter(color => colors.has(color)).join('') || 'C'
 })
 
+const price = computed(() => deckPrice(deck.value?.cards ?? []))
 const mainCount = computed(() => deck.value?.cards
     .filter(line => line.board === 'main' || line.board === 'commander')
     .reduce((sum, line) => sum + line.quantity, 0) ?? 0)
@@ -170,6 +172,7 @@ onMounted(async () => {
           <p class="m-0 text-sm text-muted">
             {{ t(`formats.${deck.format}`) }} · {{ t('decks.cardCount', {count: mainCount}, mainCount) }}
             <template v-if="deck.mechanics.length"> · {{ deck.mechanics.map(tagLabel).join(', ') }}</template>
+            · <span :title="t('prices.source')">{{ t('decks.price', {total: formatEuro(price.total), missing: formatEuro(price.missing)}) }}</span>
           </p>
           <p v-if="deck.description" class="m-0 max-w-3xl whitespace-pre-line">{{ deck.description }}</p>
         </div>

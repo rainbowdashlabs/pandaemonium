@@ -48,6 +48,8 @@ export default {
     collection: {
         title: 'Sammlung',
         totals: '{cards} Karten in {entries} Einträgen',
+        value: 'Wert {value}',
+        each: 'je {price}',
         add: 'Karte hinzufügen',
         added: '{count}× {name} hinzugefügt.',
         location: 'Lagerort',
@@ -74,6 +76,11 @@ export default {
             apply: '{count} Karten übernehmen',
             done: '{count} Karten sind in der Sammlung.',
         },
+    },
+    prices: {
+        source: 'Preise von Scryfall (Cardmarket-Trend), Stand des letzten Kartenimports; Drucke in anderen Sprachen mit dem Preis des englischen Drucks',
+        from: 'ab {price}',
+        foil: 'Foil {price}',
     },
     phone: {
         title: 'Handy als Kamera',
@@ -158,6 +165,7 @@ export default {
         more: 'Weitere Aktionen',
         moveTo: 'Nach {board} verschieben',
         delete: 'Deck löschen',
+        price: 'Preis {total}, davon nicht in der Sammlung {missing}',
         deleteQuestion: '„{name}“ löschen?',
         deleteDescription: 'Die Karten bleiben in der Sammlung, auch die im Lagerort des Decks; der Lagerort bleibt mit ihnen erhalten.',
         import: 'Liste importieren',
@@ -276,6 +284,7 @@ export default {
         leaveOut: '{name} weglassen',
         buyTitle: 'Würde passen, fehlt aber',
         buyHint: 'Karten, die du nicht frei hast und die das Deck stärken würden.',
+        buyPrice: 'Zusammen etwa {total}.',
         groups: {
             role: 'Rolle: {role}',
             mechanic: 'Passt zu den Mechaniken',

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {formatEuro} from '../../api/prices'
 import {ref, watch} from 'vue'
 import {type CardDetail, fetchCard} from '../../api/cards'
 import {t, i18n} from '../../i18n'
@@ -42,7 +43,9 @@ function tagLabel(tag: string): string {
           <div class="flex flex-wrap items-center gap-2">
             <SymbolText v-if="card.mana_cost" :text="card.mana_cost"/>
             <span class="text-muted">{{ card.type_line }}</span>
+            <span v-if="card.price_eur !== null" class="text-sm">{{ t('prices.from', {price: formatEuro(card.price_eur)}) }}</span>
           </div>
+          <p v-if="card.price_eur !== null" class="m-0 text-xs text-muted">{{ t('prices.source') }}</p>
           <p class="m-0 whitespace-pre-line"><SymbolText :text="card.oracle_text"/></p>
           <div v-if="card.tags.length" class="flex flex-wrap gap-1">
             <UBadge v-for="tag in card.tags" :key="tag" color="neutral" variant="subtle" :label="tagLabel(tag)"/>
@@ -57,6 +60,8 @@ function tagLabel(tag: string): string {
             <ul class="m-0 max-h-40 list-none overflow-y-auto p-0 text-sm">
               <li v-for="printing in card.printings" :key="printing.scryfall_id" class="py-0.5">
                 {{ printing.set_name }} <span class="text-muted">({{ printing.set_code.toUpperCase() }} {{ printing.collector_number }})</span>
+                <span v-if="printing.price_eur !== null" class="text-muted"> · {{ formatEuro(printing.price_eur) }}</span>
+                <span v-if="printing.price_eur_foil !== null" class="text-muted"> · {{ t('prices.foil', {price: formatEuro(printing.price_eur_foil)}) }}</span>
                 <span v-if="printing.lang !== 'en'" class="text-muted"> · {{ printing.lang.toUpperCase() }}<template v-if="printing.printed_name">: {{ printing.printed_name }}</template></span>
               </li>
             </ul>

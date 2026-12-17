@@ -20,10 +20,12 @@ export interface Entry {
     set_code: string | null
     lang: string | null
     printed_name: string | null
+    price_eur: number | null
     updated_at: string
 }
 
 export interface EntryPage {
+    total_value_eur: number
     total_entries: number
     total_cards: number
     entries: Entry[]

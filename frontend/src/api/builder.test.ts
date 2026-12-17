@@ -3,7 +3,7 @@ import {groupPicks, type Pick} from './builder'
 
 function pick(name: string, reason: string): Pick {
     return {card: {oracle_id: name, name, mana_cost: '', mana_value: 0, type_line: '', color_identity: [], image_normal: null,
-        image_art_crop: null}, quantity: 1, reason, score: 0}
+        image_art_crop: null, price_eur: null}, quantity: 1, reason, score: 0}
 }
 
 describe('groupPicks', () => {

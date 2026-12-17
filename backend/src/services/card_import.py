@@ -2,13 +2,14 @@ import gzip
 import json
 from collections.abc import Collection, Iterable, Iterator
 from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from itertools import islice
 from pathlib import Path
 
 import ijson
-from sqlalchemy import and_, delete, exists, func, select
+from sqlalchemy import and_, delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from db.cards import Card, Printing
 from db.collection import CollectionEntry
@@ -128,8 +129,22 @@ def printing_row(card: dict, now: datetime) -> dict:
         "released_at": date.fromisoformat(released) if released else None,
         "image_normal": _image(card, "normal"),
         "image_art_crop": _image(card, "art_crop"),
+        **_prices(card),
         "updated_at": now,
     }
+
+
+def _prices(card: dict) -> dict:
+    """The printing's prices from Scryfall (EUR from Cardmarket, USD from TCGplayer), None where there is none."""
+    prices = card.get("prices") or {}
+    return {f"price_{key}": _decimal(prices.get(key)) for key in ("eur", "eur_foil", "usd", "usd_foil")}
+
+
+def _decimal(value) -> Decimal | None:
+    try:
+        return Decimal(str(value)) if value not in (None, "") else None
+    except InvalidOperation:
+        return None
 
 
 def read_bulk(path: Path) -> Iterator[dict]:
@@ -186,6 +201,18 @@ def import_cards(session: Session, entries: Iterable[dict], min_share: float = M
     return count
 
 
+def _twin_prices(session: Session) -> None:
+    """Gives non-English printings without any price the prices of their English twin."""
+    twin = aliased(Printing)
+    columns = ("price_eur", "price_eur_foil", "price_usd", "price_usd_foil")
+    session.execute(
+        update(Printing)
+        .where(Printing.lang != "en", *(getattr(Printing, column).is_(None) for column in columns),
+               twin.lang == "en", twin.oracle_id == Printing.oracle_id, twin.set_code == Printing.set_code,
+               twin.collector_number == Printing.collector_number)
+        .values({column: getattr(twin, column) for column in columns}))
+
+
 def import_printings(session: Session, entries: Iterable[dict], min_share: float = MIN_SHARE,
                      languages: Collection[str] = ("en",)) -> int:
     """
@@ -194,7 +221,9 @@ def import_printings(session: Session, entries: Iterable[dict], min_share: float
     import skipped are left out through `known`. Printings this import no longer contains are
     deleted unless a collection names them, and with them cards left without any paper printing,
     such as Arena-only cards, unless someone owns them. Keeping named printings also keeps the
-    collection's slots unique, which clearing their printing could break. Both deletions wait for a
+    collection's slots unique, which clearing their printing could break. A printing in another
+    language without prices takes those of its English twin (same set and number), since
+    Scryfall prices English printings only; each card takes the cheapest EUR price of its printings. Both deletions wait for a
     plausible import, as for cards; the import is measured against the printings present in its
     `languages`, so dropping a language removes that language's printings instead of failing.
     """
@@ -204,6 +233,9 @@ def import_printings(session: Session, entries: Iterable[dict], min_share: float
             if _is_card_object(entry) and "paper" in entry.get("games", ["paper"]) and _oracle_id(entry) in known)
     count = _upsert(session, Printing.__table__, rows, "scryfall_id")
     _check_plausible(session, Printing.__table__, count, min_share, Printing.lang.in_(list(languages)))
+    _twin_prices(session)
+    cheapest = select(func.min(Printing.price_eur)).where(Printing.oracle_id == Card.oracle_id).scalar_subquery()
+    session.execute(update(Card).values(price_eur=cheapest))
     session.execute(delete(Printing).where(
         Printing.updated_at < now, ~exists().where(CollectionEntry.printing_id == Printing.scryfall_id)))
     session.execute(delete(Card).where(~exists().where(Printing.oracle_id == Card.oracle_id), unreferenced()))

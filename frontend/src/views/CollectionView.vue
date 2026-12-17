@@ -4,6 +4,7 @@ import {fetchTags, type Tag} from '../api/cards'
 import {
     canMergePrintings, changeEntry, type Entry, fetchCollection, fetchLocations, type Location, mergePrintings, removeEntry,
 } from '../api/collection'
+import {formatEuro} from '../api/prices'
 import CardDetailModal from '../components/cards/CardDetailModal.vue'
 import ColorIdentityPicker from '../components/cards/ColorIdentityPicker.vue'
 import AddCardModal from '../components/collection/AddCardModal.vue'
@@ -23,7 +24,7 @@ const locationFilter = ref<string>('all')
 const tags = ref<Tag[]>([])
 const locations = ref<Location[]>([])
 const entries = ref<Entry[]>([])
-const totals = ref({entries: 0, cards: 0})
+const totals = ref({entries: 0, cards: 0, value: 0})
 const loading = ref(false)
 const error = ref('')
 const selected = ref<string | null>(null)
@@ -67,7 +68,7 @@ async function load(more = false) {
         })
         if (current !== generation) return
         entries.value = more ? [...entries.value, ...page.entries] : page.entries
-        totals.value = {entries: page.total_entries, cards: page.total_cards}
+        totals.value = {entries: page.total_entries, cards: page.total_cards, value: page.total_value_eur}
     } catch (failure) {
         if (current === generation) error.value = errorMessage(failure)
     } finally {
@@ -114,7 +115,7 @@ async function refreshTotals() {
         q: text.value, tag: tag.value, identity: identity.value,
         location: locationFilter.value === 'all' ? undefined : locationFilter.value, limit: 1,
     })
-    totals.value = {entries: page.total_entries, cards: page.total_cards}
+    totals.value = {entries: page.total_entries, cards: page.total_cards, value: page.total_value_eur}
 }
 
 function setQuantity(entry: Entry, quantity: number) {
@@ -166,6 +167,8 @@ onMounted(async () => {
         <h1 class="headline m-0 text-3xl">{{ t('collection.title') }}</h1>
         <p class="m-0 text-sm text-muted">
           {{ t('collection.totals', {cards: totals.cards.toLocaleString('de-DE'), entries: totals.entries.toLocaleString('de-DE')}) }}
+          · {{ t('collection.value', {value: formatEuro(totals.value)}) }}
+          <span class="block text-xs text-muted">{{ t('prices.source') }}</span>
         </p>
       </div>
       <div class="flex flex-wrap gap-2">
@@ -214,6 +217,7 @@ onMounted(async () => {
             </span>
             <span class="truncate text-xs text-muted">
               <template v-if="entry.printed_name">{{ entry.card.name }} · </template>{{ entry.card.type_line }}
+              <template v-if="entry.price_eur !== null"> · {{ t('collection.each', {price: formatEuro(entry.price_eur)}) }}</template>
             </span>
           </span>
         </button>

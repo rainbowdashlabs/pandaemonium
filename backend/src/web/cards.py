@@ -27,12 +27,14 @@ class CardSummary(BaseModel):
     color_identity: list[str]
     image_normal: str | None
     image_art_crop: str | None
+    price_eur: float | None = None
 
     @classmethod
     def of(cls, card: Card) -> "CardSummary":
         return cls(oracle_id=card.oracle_id, name=card.name, mana_cost=card.mana_cost, mana_value=card.mana_value,
                    type_line=card.type_line, color_identity=card.color_identity, image_normal=card.image_normal,
-                   image_art_crop=card.image_art_crop)
+                   image_art_crop=card.image_art_crop,
+                   price_eur=float(card.price_eur) if card.price_eur is not None else None)
 
 
 class PrintingView(BaseModel):
@@ -43,6 +45,10 @@ class PrintingView(BaseModel):
     image_normal: str | None
     lang: str
     printed_name: str | None
+    price_eur: float | None = None
+    price_eur_foil: float | None = None
+    price_usd: float | None = None
+    price_usd_foil: float | None = None
 
 
 class CardDetail(CardSummary):
@@ -72,6 +78,12 @@ def _escape_like(text: str) -> str:
 
 
 PRINTED_NAME_MIN = 3
+
+
+def _price_fields(printing: Printing) -> dict[str, float | None]:
+    return {name: float(value) if value is not None else None
+            for name in ("price_eur", "price_eur_foil", "price_usd", "price_usd_foil")
+            for value in [getattr(printing, name)]}
 
 
 def name_condition(text: str):
@@ -153,7 +165,7 @@ def card_detail(oracle_id: str, _: CurrentUser, session: DatabaseSession) -> Car
         printings=[PrintingView(scryfall_id=printing.scryfall_id, set_code=printing.set_code,
                                 set_name=printing.set_name, collector_number=printing.collector_number,
                                 image_normal=printing.image_normal, lang=printing.lang,
-                                printed_name=printing.printed_name) for printing in printings],
+                                printed_name=printing.printed_name, **_price_fields(printing)) for printing in printings],
     )
 
 

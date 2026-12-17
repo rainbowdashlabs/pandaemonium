@@ -83,6 +83,14 @@ board and to a location of the deck's own (made on first use, named after the de
 Fundus nehmen" (on by default) a copy already in the collection, outside every deck's location, is
 moved there instead of adding a new one; undo puts it back.
 
+Prices come with the card import from Scryfall's bulk data (EUR from Cardmarket's trend, USD from
+TCGplayer, as of the last import). A card's price is its cheapest EUR printing; collection rows
+use their printing's price (foil where foil), the collection shows its total value, a deck its
+price and the price of the copies the collection does not hold, and the builder's buy list a sum.
+Printings in other languages take the prices of their English twin, which Scryfall prices instead.
+After upgrading, prices appear with the next card import (start it under "Kartendaten" to have them
+at once).
+
 A phone can film instead of the computer's camera: "Handy koppeln" on the scan page shows a QR code
 (valid 10 minutes) for `/handy/<token>`, which the phone opens without signing in. The phone only
 sends frames for that user and sees slot outlines and counts; the scan page shows the recognised

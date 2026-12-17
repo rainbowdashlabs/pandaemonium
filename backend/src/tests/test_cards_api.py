@@ -74,6 +74,10 @@ class CardsApiTest(DatabaseTestCase):
         self.assertEqual(["ramp"], detail["tags"])
         sol = self.client.get(f"/api/cards/{SOL_RING}").json()
         self.assertEqual(["c21", "lea"], [printing["set_code"] for printing in sol["printings"]])
+        self.assertEqual([(1.5, 3.0, 1.8, None), (900.0, None, None, None)],
+                         [(printing["price_eur"], printing["price_eur_foil"], printing["price_usd"], printing["price_usd_foil"])
+                          for printing in sol["printings"]])
+        self.assertEqual(1.5, sol["price_eur"])
         self.assertEqual([("en", None), ("de", "Elfen von Llanowar")],
                          [(printing["lang"], printing["printed_name"]) for printing in detail["printings"]])
         self.assertEqual("{T}: Add {C}{C}.", sol["oracle_text"])
