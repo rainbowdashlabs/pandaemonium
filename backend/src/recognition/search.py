@@ -1,10 +1,13 @@
 
+from dataclasses import replace
+
 import cv2
 import numpy as np
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from db.cards import Card, Printing, PrintingEmbedding
+from recognition.art import land_printings
 from recognition.detection import find_card, guide_crop
 from recognition.embedding import Embedder
 from recognition.ocr import NameCheck
@@ -64,13 +67,15 @@ def recognise_images(session: Session, embedder: Embedder,
                      names: NameCheck | None = None) -> list[Recognition]:
     """
     `recognise_image` for several straightened card images, embedded in one batch. With `names`,
-    each result is checked against the card's name line as read by OCR (see `NameCheck.refine`).
+    each result is checked against the card's name line as read by OCR (see `NameCheck.refine`). A
+    basic land's printing is chosen by its artwork (see `land_printings`).
     """
     if not cards:
         return []
     images = [turned for image, _ in cards for turned in (image, cv2.rotate(image, cv2.ROTATE_180))]
     vectors = embedder.embed(images)
     recognitions = []
+    winners: list[np.ndarray] = []
     for index, (_, corners) in enumerate(cards):
         results = [nearest_cards(session, vector, embedder.name) for vector in vectors[2 * index:2 * index + 2]]
         turned = max(range(2), key=lambda way: results[way][0][0].similarity if results[way][0] else -1.0)
@@ -79,6 +84,11 @@ def recognise_images(session: Session, embedder: Embedder,
         if names is not None:
             recognition = names.refine(session, recognition, images[2 * index + turned])
         recognitions.append(recognition)
+        winners.append(images[2 * index + turned])
+    found = [index for index, recognition in enumerate(recognitions) if recognition.candidates]
+    best = land_printings(session, embedder, [(recognitions[index].candidates[0], winners[index]) for index in found])
+    for index, candidate in zip(found, best):
+        recognitions[index] = replace(recognitions[index], candidates=[candidate, *recognitions[index].candidates[1:]])
     return recognitions
 
 
