@@ -1,4 +1,5 @@
 import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -29,6 +30,7 @@ class PairingCase(DatabaseTestCase):
             sync_cards(SessionFactory, FakeScryfall().client(), Path(directory))
         main.app.state.embedder = FakeEmbedder()
         index_fixture_printings(main.app.state.embedder)
+        PAIRINGS.end_all()
         make_user("alice")
         make_user("bob")
         self.alice = signed_in("alice")
@@ -152,11 +154,59 @@ class PairingTest(PairingCase):
             self.assertEqual(1008, raised.exception.code)
             self.assertEqual({"type": "closed"}, watch.receive_json())
 
-    def test_the_page_leaving_ends_the_pairing(self):
+    def test_the_pairing_outlives_the_page_and_ends_once_the_phone_is_gone(self):
         token = self.pair()
+        phone_client = app_client()
         with self.alice.websocket_connect(f"/api/scan/watch?pairing={token}", headers=ORIGIN) as watch:
             watch.receive_json()
+            phone = phone_client.websocket_connect(f"/api/scan/phone?pairing={token}", headers=ORIGIN).__enter__()
+            phone.receive_json()
+            watch.receive_json()
+        self.assertIsNotNone(PAIRINGS.find(token))
+        current = self.alice.get("/api/scan/pairings/current").json()
+        self.assertEqual((token, True), (current["token"], current["phone_connected"]))
+        phone.send_bytes(self.elves)
+        self.assertEqual("frame", phone.receive_json()["type"])
+        with self.alice.websocket_connect(f"/api/scan/watch?pairing={token}", headers=ORIGIN) as watch:
+            self.assertEqual({"type": "phone", "connected": True}, watch.receive_json())
+        phone.__exit__(None, None, None)
+        pairing = PAIRINGS.find(token)
+        self.assertIsNotNone(pairing)
+        with self.alice.websocket_connect(f"/api/scan/watch?pairing={token}", headers=ORIGIN) as watch:
+            watch.receive_json()
+            with phone_client.websocket_connect(f"/api/scan/phone?pairing={token}", headers=ORIGIN) as back:
+                self.assertEqual("paired", back.receive_json()["type"])
+        for _ in range(100):
+            if not pairing.phone_connected and pairing.phone_left_at is not None:
+                break
+            time.sleep(0.01)
+        pairing.phone_left_at = datetime.now(UTC) - timedelta(hours=13)
         self.assertIsNone(PAIRINGS.find(token))
+        self.assertEqual(404, self.alice.get("/api/scan/pairings/current").status_code)
+        phone_client.close()
+
+
+class PhoneGoodbyeTest(PairingCase):
+    def test_a_phone_gone_quietly_may_come_back_hours_later_and_a_goodbye_ends_it(self):
+        token = self.pair()
+        phone_client = app_client()
+        with self.alice.websocket_connect(f"/api/scan/watch?pairing={token}", headers=ORIGIN) as watch:
+            watch.receive_json()
+            with phone_client.websocket_connect(f"/api/scan/phone?pairing={token}", headers=ORIGIN) as phone:
+                phone.receive_json()
+        pairing = PAIRINGS.find(token)
+        for _ in range(100):
+            if pairing.phone_left_at is not None:
+                break
+            time.sleep(0.01)
+        pairing.phone_left_at = datetime.now(UTC) - timedelta(hours=3)
+        with phone_client.websocket_connect(f"/api/scan/phone?pairing={token}", headers=ORIGIN) as phone:
+            self.assertEqual("paired", phone.receive_json()["type"])
+            phone.send_text('{"type": "leave"}')
+            with self.assertRaises(WebSocketDisconnect):
+                phone.receive_json()
+        self.assertIsNone(PAIRINGS.find(token))
+        phone_client.close()
 
 
 class LivePictureTest(PairingCase):

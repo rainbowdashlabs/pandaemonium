@@ -1,5 +1,5 @@
 import {onBeforeUnmount, ref} from 'vue'
-import {createPairing, endPairing, type Pairing, watchUrl} from '../api/pairing'
+import {createPairing, currentPairing, endPairing, type Pairing, watchUrl} from '../api/pairing'
 import type {RtcSignal} from './livePicture'
 
 /** What the page does with its watching socket: what to send once it is open, and what to do with each message. */
@@ -13,8 +13,9 @@ export interface PairingHandlers {
 /**
  * Pairs a phone with the scan page: starts a pairing, watches it over a socket (the phone's
  * answers arrive as they would from the page's own camera), sends where and how cards are booked,
- * and ends it again. Leaving the page ends the pairing. `ended` is called when the pairing ends
- * other than by `unpair` (expired, refused, or the connection lost).
+ * and ends it again. Leaving the page only stops watching: the pairing goes on while the phone
+ * stays, and `resume` watches it again when the page opens. `ended` is called when the pairing
+ * ends other than by `unpair` (the phone gone, expired, refused).
  */
 export function usePhonePairing(handlers: PairingHandlers) {
     const pairing = ref<Pairing | null>(null)
@@ -24,10 +25,22 @@ export function usePhonePairing(handlers: PairingHandlers) {
     /** Starts a pairing and watches it; throws when the pairing cannot be created. */
     async function pair() {
         unpair()
-        const created = await createPairing()
-        pairing.value = created
+        follow(await createPairing())
+    }
+
+    /** Watches the user's pairing that is still going, if there is one; returns whether there was. */
+    async function resume(): Promise<boolean> {
+        const found = await currentPairing()
+        if (!found) return false
+        follow(found)
+        return true
+    }
+
+    function follow(found: Pairing) {
+        finish()
+        pairing.value = found
         phoneConnected.value = false
-        const current = new WebSocket(watchUrl(window.location, created.token))
+        const current = new WebSocket(watchUrl(window.location, found.token))
         socket = current
         current.onopen = () => {
             if (socket === current) handlers.opened(text => send(text))
@@ -70,7 +83,7 @@ export function usePhonePairing(handlers: PairingHandlers) {
         if (token) void endPairing(token).catch(() => undefined)
     }
 
-    onBeforeUnmount(unpair)
+    onBeforeUnmount(finish)
 
-    return {pairing, phoneConnected, pair, unpair, send}
+    return {pairing, phoneConnected, pair, resume, unpair, send}
 }

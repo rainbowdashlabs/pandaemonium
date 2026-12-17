@@ -22,6 +22,8 @@ from web.settings import settings
 router = APIRouter(tags=["scan"])
 
 PAIRING_MINUTES = 10
+PHONE_GRACE_HOURS = 12
+LEAVE = {"type": "leave"}
 WATCH_QUEUE = 100
 PHONE_INBOX = 1000
 PEER_LENGTH = 32
@@ -78,6 +80,7 @@ class Pairing:
     session_token: str | None = None
     phone_connected: bool = False
     phone_seen: bool = False
+    phone_left_at: datetime | None = None
     closed: bool = False
 
     def publish(self, message: dict) -> None:
@@ -105,7 +108,11 @@ class Pairing:
 class Pairings:
     """
     The pairings of this backend process, in memory. A pairing is good for PAIRING_MINUTES until
-    the phone first connects, and from then on as long as a page watches it.
+    the phone first connects. From then on it lasts while the phone stays, whether a page watches
+    or not, so the page can be left and opened again. It ends when the phone page says goodbye
+    (closed), when the page unpairs, or once the phone has been gone PHONE_GRACE_HOURS without a
+    goodbye (a locked phone or a lost connection comes back within that). Meanwhile the token
+    stays the permission: whoever holds it can connect as the returning phone.
     """
 
     def __init__(self):
@@ -124,6 +131,17 @@ class Pairings:
         self._drop_stale()
         return self._by_token.get(token or "")
 
+    def current(self, user_id: int) -> Pairing | None:
+        """The user's newest pairing that is still good, if any."""
+        self._drop_stale()
+        own = [pairing for pairing in self._by_token.values() if pairing.user_id == user_id]
+        return max(own, key=lambda pairing: pairing.expires_at, default=None)
+
+    def end_all(self) -> None:
+        """Ends every pairing; the server does this when it stops."""
+        for pairing in list(self._by_token.values()):
+            self.end(pairing)
+
     def end(self, pairing: Pairing) -> None:
         """Closes the pairing and forgets it."""
         pairing.close()
@@ -133,8 +151,9 @@ class Pairings:
         now = datetime.now(UTC)
         for token, pairing in list(self._by_token.items()):
             unused = not pairing.phone_seen and now > pairing.expires_at
-            orphaned = pairing.phone_connected and not pairing.watchers
-            if pairing.closed or unused or orphaned:
+            gone = (not pairing.phone_connected and pairing.phone_left_at is not None
+                    and now - pairing.phone_left_at > timedelta(hours=PHONE_GRACE_HOURS))
+            if pairing.closed or unused or gone:
                 self.end(pairing)
 
 
@@ -142,11 +161,12 @@ PAIRINGS = Pairings()
 
 
 class PairingView(BaseModel):
-    """A new pairing: its token, how long it waits for the phone, and the ICE servers for the live picture."""
+    """A pairing: its token, how long it waits for a first phone, whether a phone is connected, and the ICE servers for the live picture."""
 
     token: str
     expires_at: datetime
     ice_servers: list[dict]
+    phone_connected: bool = False
 
 
 @router.post("/scan/pairings", status_code=201)
@@ -154,6 +174,16 @@ def create_pairing(user: CurrentUser) -> PairingView:
     """Starts pairing a phone with the signed-in user; the phone opens the page `/handy/<token>`."""
     pairing = PAIRINGS.create(user.id, user.username)
     return PairingView(token=pairing.token, expires_at=pairing.expires_at, ice_servers=settings.ice_servers)
+
+
+@router.get("/scan/pairings/current")
+def current_pairing(user: CurrentUser) -> PairingView:
+    """The user's pairing that is still going, so a page opened again can watch it; 404 without one."""
+    pairing = PAIRINGS.current(user.id)
+    if pairing is None:
+        raise HTTPException(status_code=404, detail="pairing.notFound")
+    return PairingView(token=pairing.token, expires_at=pairing.expires_at, ice_servers=settings.ice_servers,
+                       phone_connected=pairing.phone_connected)
 
 
 @router.delete("/scan/pairings/{token}", status_code=204)
@@ -264,7 +294,7 @@ async def watch_pairing(websocket: WebSocket) -> None:
     The signed-in page's side of a pairing (`pairing` query parameter, the user's own): gets
     `{"type": "phone", "connected": bool}` when the phone comes or goes, every answer the phone
     gets, and `{"type": "closed"}` when the pairing ends; sends booking settings and the target as
-    text messages. Closing it ends the pairing.
+    text messages. Closing it leaves the pairing going, so the page can watch it again later.
     """
     if not trusted_origin(websocket):
         await websocket.close(code=POLICY_VIOLATION)
@@ -308,8 +338,6 @@ async def watch_pairing(websocket: WebSocket) -> None:
         forwarding.cancel()
         pairing.watchers.discard(queue)
         pairing.peers.pop(peer, None)
-        if not pairing.watchers:
-            PAIRINGS.end(pairing)
 
 
 def for_phone(answer: dict) -> dict:
@@ -345,12 +373,13 @@ async def phone_scan(websocket: WebSocket) -> None:
         await websocket.close(code=POLICY_VIOLATION)
         return
     pairing = PAIRINGS.find(websocket.query_params.get("pairing"))
-    if pairing is None or pairing.phone_connected or not pairing.watchers:
+    if pairing is None or pairing.phone_connected or (not pairing.phone_seen and not pairing.watchers):
         await websocket.close(code=POLICY_VIOLATION)
         return
     await websocket.accept()
     pairing.phone_connected = True
     pairing.phone_seen = True
+    pairing.phone_left_at = None
     pairing.publish({"type": "phone", "connected": True})
     await websocket.send_json({"type": "paired", "user": pairing.username, "ice_servers": settings.ice_servers})
     scan_state = SheetScan(settings.recognition_min_margin)
@@ -376,9 +405,14 @@ async def phone_scan(websocket: WebSocket) -> None:
             if data is None:
                 text = message.get("text") or ""
                 try:
-                    signal = rtc_message(json.loads(text), len(text.encode()))
+                    parsed = json.loads(text)
                 except ValueError:
-                    signal = None
+                    parsed = None
+                if parsed == LEAVE:
+                    PAIRINGS.end(pairing)
+                    await websocket.close()
+                    return
+                signal = rtc_message(parsed, len(text.encode()))
                 if signal is None or "peer" not in signal:
                     await websocket.close(code=POLICY_VIOLATION)
                     return
@@ -404,4 +438,5 @@ async def phone_scan(websocket: WebSocket) -> None:
             pairing.phone_inbox = None
         if not pairing.closed:
             pairing.phone_connected = False
+            pairing.phone_left_at = datetime.now(UTC)
             pairing.publish({"type": "phone", "connected": False})

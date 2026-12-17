@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
 import {useRoute} from 'vue-router'
 import {drawOverlay, phoneOutlines} from '../components/scan/overlay'
 import {type PhoneMessage, phoneUrl} from '../components/scan/scanSocket'
@@ -62,6 +62,15 @@ function handle(message: PhoneMessage) {
     if (message.added) navigator.vibrate?.(80)
     else if (message.reviews) navigator.vibrate?.([60, 60, 60])
 }
+
+/** Says goodbye when the phone page really closes (not when it only goes to the background), which ends the pairing. */
+function leave(event: PageTransitionEvent) {
+    if (event.persisted) return
+    camera.send(JSON.stringify({type: 'leave'}))
+}
+
+onMounted(() => window.addEventListener('pagehide', leave))
+onBeforeUnmount(() => window.removeEventListener('pagehide', leave))
 
 async function start() {
     ended.value = false

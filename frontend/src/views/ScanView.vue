@@ -146,12 +146,17 @@ async function pairPhone() {
     board = new ReviewBoard()
     try {
         await phone.pair()
-        const {default: QRCode} = await import('qrcode')
-        pairingQr.value = await QRCode.toString(pairingLink.value, {type: 'svg', margin: 1})
+        await drawPairingQr()
         audio ??= new AudioContext()
     } catch (failure) {
         toast.add({title: errorMessage(failure), color: 'error'})
     }
+}
+
+/** Draws the QR code of the pairing's phone page, so a phone that left can come back. */
+async function drawPairingQr() {
+    const {default: QRCode} = await import('qrcode')
+    pairingQr.value = await QRCode.toString(pairingLink.value, {type: 'svg', margin: 1})
 }
 
 /** Opens the camera and starts scanning; the camera needs HTTPS or localhost. */
@@ -307,6 +312,10 @@ function checkText(check: SetupMessage['checks'][number]): string {
 
 onMounted(async () => {
     try {
+        if (await phone.resume()) {
+            await drawPairingQr()
+            audio ??= new AudioContext()
+        }
         [locations.value, decks.value] = await Promise.all([fetchLocations(), fetchDecks()])
     } catch (failure) {
         toast.add({title: errorMessage(failure), color: 'error'})
