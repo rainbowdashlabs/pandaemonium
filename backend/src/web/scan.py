@@ -30,7 +30,7 @@ POLICY_VIOLATION = 1008
 TOO_BIG = 1009
 
 
-def _trusted_origin(websocket: WebSocket) -> bool:
+def trusted_origin(websocket: WebSocket) -> bool:
     """
     Whether the page that opened the socket is served from this host or from an origin allowed in
     CORS_ORIGINS; blocks cross-site socket hijacking, which the header check of HTTP requests does
@@ -43,7 +43,7 @@ def _trusted_origin(websocket: WebSocket) -> bool:
     return urlsplit(origin).netloc == host or origin.rstrip("/") in settings.origins
 
 
-def _signed_in_user_id(websocket: WebSocket) -> int | None:
+def signed_in_user_id(websocket: WebSocket) -> int | None:
     with SessionFactory.begin() as session:
         user = resolve_session(session, websocket.cookies.get(COOKIE))
         return user.id if user else None
@@ -51,7 +51,7 @@ def _signed_in_user_id(websocket: WebSocket) -> int | None:
 
 def _allowed_user_id(websocket: WebSocket, location_id: int | None, deck_id: int | None) -> int | None:
     """The signed-in user's id if the location (or none) and the deck (if any) are theirs, else None."""
-    user_id = _signed_in_user_id(websocket)
+    user_id = signed_in_user_id(websocket)
     if user_id is None:
         return None
     try:
@@ -82,7 +82,7 @@ class Booking:
 SETTINGS_VALUES = {"printing": ("keep", "none"), "stock": ("take", "add")}
 
 
-def _apply_settings(text: str | None, booking: Booking) -> bool:
+def apply_settings(text: str | None, booking: Booking) -> bool:
     """
     Applies a text message such as `{"printing": "keep" | "none", "stock": "take" | "add"}` to the
     booking; False (and nothing changed) for anything else.
@@ -101,7 +101,7 @@ def _apply_settings(text: str | None, booking: Booking) -> bool:
     return True
 
 
-def _query_id(value: str | None) -> int | None:
+def query_id(value: str | None) -> int | None:
     """The id in a query parameter (a location's or a deck's); None for none; raises ValueError for anything else."""
     if value is None or value == "":
         return None
@@ -170,7 +170,7 @@ def _recognise_slots(session, embedder, frame, scan: SheetScan, names: NameCheck
     return name, recognitions, prints, current, moving
 
 
-def _scan_frame(user_id: int, location_id: int | None, deck_id: int | None, data: bytes, embedder,
+def scan_frame(user_id: int, location_id: int | None, deck_id: int | None, data: bytes, embedder,
                 scan: SheetScan, booking: Booking, names: NameCheck | None = None) -> dict:
     """
     Recognises one frame, feeds the per-slot trackers and, for each accepted card, books one copy:
@@ -193,7 +193,7 @@ def _scan_frame(user_id: int, location_id: int | None, deck_id: int | None, data
 
 def _scan_recognised(user_id: int, location_id: int | None, deck_id: int | None, frame, embedder,
                      scan: SheetScan, booking: Booking, names: NameCheck | None) -> dict:
-    """The body of `_scan_frame` in one transaction: a rejected add rolls back every add of the frame."""
+    """The body of `scan_frame` in one transaction: a rejected add rolls back every add of the frame."""
     with SessionFactory.begin() as session:
         template, recognitions, prints, current, moving = _recognise_slots(session, embedder, frame, scan, names)
         views, decisions = scan.observe(template, recognitions, prints, current, moving)
@@ -220,7 +220,7 @@ def _scan_recognised(user_id: int, location_id: int | None, deck_id: int | None,
         }
 
 
-def _setup_frame(data: bytes) -> dict:
+def setup_frame(data: bytes) -> dict:
     """Checks the camera setup on one frame of an empty scan sheet and returns the message for the scan page."""
     frame = decode_image(data)
     if frame is None:
@@ -250,12 +250,12 @@ async def scan(websocket: WebSocket) -> None:
     this host or an allowed origin; each frame checks the session again, so a sign-out or
     deactivation ends the scan. Any other text message ends it as well.
     """
-    if not _trusted_origin(websocket):
+    if not trusted_origin(websocket):
         await websocket.close(code=POLICY_VIOLATION)
         return
     try:
-        location_id = _query_id(websocket.query_params.get("location"))
-        deck_id = _query_id(websocket.query_params.get("deck"))
+        location_id = query_id(websocket.query_params.get("location"))
+        deck_id = query_id(websocket.query_params.get("deck"))
     except ValueError:
         await websocket.close(code=POLICY_VIOLATION)
         return
@@ -277,20 +277,20 @@ async def scan(websocket: WebSocket) -> None:
                 return
             data = message.get("bytes")
             if data is None:
-                if not _apply_settings(message.get("text"), booking):
+                if not apply_settings(message.get("text"), booking):
                     await websocket.close(code=POLICY_VIOLATION)
                     return
                 continue
             if len(data) > MAX_IMAGE_BYTES:
                 await websocket.close(code=TOO_BIG)
                 return
-            if await run_in_threadpool(_signed_in_user_id, websocket) != user_id:
+            if await run_in_threadpool(signed_in_user_id, websocket) != user_id:
                 await websocket.close(code=POLICY_VIOLATION)
                 return
             if setup:
-                await websocket.send_json(await run_in_threadpool(_setup_frame, data))
+                await websocket.send_json(await run_in_threadpool(setup_frame, data))
             else:
-                await websocket.send_json(await run_in_threadpool(_scan_frame, user_id, location_id, deck_id, data,
+                await websocket.send_json(await run_in_threadpool(scan_frame, user_id, location_id, deck_id, data,
                                                                   embedder, scan_state, booking, names))
     except WebSocketDisconnect:
         return

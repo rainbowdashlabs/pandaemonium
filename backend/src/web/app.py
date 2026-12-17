@@ -7,6 +7,7 @@ from web.card_data import router as card_data_router
 from web.cards import router as cards_router
 from web.collection import router as collection_router
 from web.decks import router as decks_router
+from web.pairing import router as pairing_router
 from web.recognition import router as recognition_router
 from web.scan import router as scan_router
 from web.templates import router as templates_router
@@ -22,6 +23,7 @@ api.include_router(collection_router)
 api.include_router(decks_router)
 api.include_router(recognition_router)
 api.include_router(scan_router)
+api.include_router(pairing_router)
 api.include_router(builder_router)
 api.include_router(templates_router)
 
