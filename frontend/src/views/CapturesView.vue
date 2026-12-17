@@ -12,7 +12,7 @@ import {errorMessage} from '../i18n/errors'
 
 /** The user's kept scans: card images with their decision and confidence, filterable, deletable one by one or by age. */
 const PAGE = 60
-const OUTCOMES: CaptureOutcome[] = ['counted', 'picked', 'dismissed', 'open', 'superseded']
+const OUTCOMES: CaptureOutcome[] = ['counted', 'picked', 'checked', 'dismissed', 'open', 'superseded']
 const toast = useToast()
 const confirm = useConfirm()
 

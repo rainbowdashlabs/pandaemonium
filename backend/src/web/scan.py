@@ -18,7 +18,8 @@ from recognition.scan import ScanEvent, SheetScan, fingerprint
 from recognition.search import Candidate, Recognition, recognise_free, recognise_images
 from recognition.sheet import find_sheet
 from recognition.setup import assess
-from services.captures import COUNTED, OPEN, store_capture
+from services.captures import CHECKED, COUNTED, OPEN, store_capture
+from services.deck_checks import CheckRejected, running_check, tick
 from services.collection import CollectionRejected, add_cards, own_location
 from services.deck_scan import scan_into_deck
 from services.decks import DeckRejected, own_deck
@@ -52,8 +53,9 @@ def signed_in_user_id(websocket: WebSocket) -> int | None:
         return user.id if user else None
 
 
-def _allowed_user_id(websocket: WebSocket, location_id: int | None, deck_id: int | None) -> int | None:
-    """The signed-in user's id if the location (or none) and the deck (if any) are theirs, else None."""
+def _allowed_user_id(websocket: WebSocket, location_id: int | None, deck_id: int | None,
+                     check_id: int | None = None) -> int | None:
+    """The signed-in user's id if the location (or none), the deck (if any) and the running check (if any) are theirs, else None."""
     user_id = signed_in_user_id(websocket)
     if user_id is None:
         return None
@@ -62,7 +64,9 @@ def _allowed_user_id(websocket: WebSocket, location_id: int | None, deck_id: int
             own_location(session, user_id, location_id)
             if deck_id is not None:
                 own_deck(session, user_id, deck_id)
-    except (CollectionRejected, DeckRejected):
+            if check_id is not None:
+                running_check(session, user_id, check_id)
+    except (CollectionRejected, DeckRejected, CheckRejected):
         return None
     return user_id
 
@@ -205,35 +209,38 @@ def _recognise_slots(session, embedder, frame, scan: SheetScan, names: NameCheck
 
 
 def scan_frame(user_id: int, location_id: int | None, deck_id: int | None, data: bytes, embedder,
-                scan: SheetScan, booking: Booking, names: NameCheck | None = None) -> dict:
+                scan: SheetScan, booking: Booking, names: NameCheck | None = None, check_id: int | None = None) -> dict:
     """
     Recognises one frame, feeds the per-slot trackers and, for each accepted card, books one copy:
     of its most similar printing when keeping printings or for a basic land, else without a
     printing, so reprints of a card share one entry. Into the collection at the location, or, with
     a deck, onto its main board and to its location, taken from the stock if wanted (see
     `scan_into_deck`). A database conflict, such as a deadlock with an undo of the same card,
-    rolls the frame back and is reported. Returns the message for the scan page.
+    rolls the frame back and is reported. With a running deck check (`check_id`) nothing is booked:
+    each accepted card counts one copy for the check instead (`ticked`). Returns the message for
+    the scan page.
     """
     frame = decode_image(data)
     if frame is None:
         return {"type": "error", "detail": "recognition.unreadable"}
     try:
-        return _scan_recognised(user_id, location_id, deck_id, frame, embedder, scan, booking, names)
-    except (CollectionRejected, DeckRejected) as rejected:
+        return _scan_recognised(user_id, location_id, deck_id, frame, embedder, scan, booking, names, check_id)
+    except (CollectionRejected, DeckRejected, CheckRejected) as rejected:
         return {"type": "error", "detail": str(rejected)}
     except OperationalError:
         return {"type": "error", "detail": "collection.conflict"}
 
 
 def _scan_recognised(user_id: int, location_id: int | None, deck_id: int | None, frame, embedder,
-                     scan: SheetScan, booking: Booking, names: NameCheck | None) -> dict:
+                     scan: SheetScan, booking: Booking, names: NameCheck | None, check_id: int | None = None) -> dict:
     """
     The body of `scan_frame` in one transaction: a rejected add rolls back every add of the frame,
     and the capture images written for it are removed again.
     """
     written: list[Path] = []
     try:
-        return _scan_in_transaction(user_id, location_id, deck_id, frame, embedder, scan, booking, names, written)
+        return _scan_in_transaction(user_id, location_id, deck_id, frame, embedder, scan, booking, names, written,
+                                    check_id)
     except BaseException:
         for path in written:
             path.unlink(missing_ok=True)
@@ -241,14 +248,24 @@ def _scan_recognised(user_id: int, location_id: int | None, deck_id: int | None,
 
 
 def _scan_in_transaction(user_id: int, location_id: int | None, deck_id: int | None, frame, embedder,
-                         scan: SheetScan, booking: Booking, names: NameCheck | None, written: list[Path]) -> dict:
+                         scan: SheetScan, booking: Booking, names: NameCheck | None, written: list[Path],
+                         check_id: int | None = None) -> dict:
     with SessionFactory.begin() as session:
+        check = running_check(session, user_id, check_id) if check_id is not None else None
+        if check is not None:
+            deck_id = check.deck_id
         template, recognitions, prints, current, moving = _recognise_slots(session, embedder, frame, scan, names)
         views, decisions = scan.observe(template, recognitions, prints, current, moving)
-        added, reviews = [], []
+        added, reviews, ticked = [], [], []
         for decision in decisions:
             seen = views[decision.slot].recognition
-            if decision.event == ScanEvent.ACCEPTED:
+            if decision.event == ScanEvent.ACCEPTED and check is not None:
+                best = decision.candidates[0]
+                line = tick(session, check, best.oracle_id, best.printing_id)
+                _keep(session, user_id, seen, CHECKED, embedder.name, template, decision.slot, written, frame,
+                      deck_id=deck_id, printing_id=best.printing_id)
+                ticked.append({"slot": decision.slot, "card": candidate_view(best), "scanned": line.scanned})
+            elif decision.event == ScanEvent.ACCEPTED:
                 best = decision.candidates[0]
                 printing_id = best.printing_id if booking.keep_printing or best.basic_land else None
                 booked = _book(session, user_id, location_id, deck_id, best, printing_id, booking) | {"slot": decision.slot}
@@ -272,6 +289,7 @@ def _scan_in_transaction(user_id: int, location_id: int | None, deck_id: int | N
                        "details": details(view.recognition)}
                       for view in views],
             "added": added,
+            "ticked": ticked,
             "reviews": reviews,
         }
 
@@ -299,7 +317,9 @@ async def scan(websocket: WebSocket) -> None:
     `location` (an id; missing for none). Cards are booked without a printing unless
     `printing=keep` (basic lands always keep theirs). With `deck` (an id) cards go into that deck
     and to its location instead, taken from the stock unless `stock=add`; each `added` item then
-    names where its copy came from (`source`, for undoing). A text message
+    names where its copy came from (`source`, for undoing).
+    With `check` (the id of a running deck check) nothing is booked; each counted card counts for the
+    check (`ticked`, with how many copies of it are scanned now). A text message
     `{"printing": "keep" | "none", "stock": "take" | "add", "foil": "yes" | "no"}` switches these (and
     whether cards are booked as foil) mid-scan without losing
     which cards were counted. With `mode=setup` nothing is scanned: each frame of an
@@ -313,10 +333,11 @@ async def scan(websocket: WebSocket) -> None:
     try:
         location_id = query_id(websocket.query_params.get("location"))
         deck_id = query_id(websocket.query_params.get("deck"))
+        check_id = query_id(websocket.query_params.get("check"))
     except ValueError:
         await websocket.close(code=POLICY_VIOLATION)
         return
-    user_id = await run_in_threadpool(_allowed_user_id, websocket, location_id, deck_id)
+    user_id = await run_in_threadpool(_allowed_user_id, websocket, location_id, deck_id, check_id)
     if user_id is None:
         await websocket.close(code=POLICY_VIOLATION)
         return
@@ -348,6 +369,6 @@ async def scan(websocket: WebSocket) -> None:
                 await websocket.send_json(await run_in_threadpool(setup_frame, data))
             else:
                 await websocket.send_json(await run_in_threadpool(scan_frame, user_id, location_id, deck_id, data,
-                                                                  embedder, scan_state, booking, names))
+                                                                  embedder, scan_state, booking, names, check_id))
     except WebSocketDisconnect:
         return

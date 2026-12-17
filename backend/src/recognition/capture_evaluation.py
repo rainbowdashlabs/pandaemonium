@@ -10,10 +10,10 @@ from db.cards import Card
 from recognition.embedding import Embedder
 from recognition.ocr import NameCheck, NameReader, ReadName, best_name, match_name, names_of
 from recognition.search import recognise_free, recognise_images
-from services.captures import COUNTED, PICKED
+from services.captures import CHECKED, COUNTED, PICKED
 
 BATCH = 50
-LABELLED = (COUNTED, PICKED)
+LABELLED = (COUNTED, PICKED, CHECKED)
 SHOWN_MISREADS = 25
 
 
@@ -75,7 +75,8 @@ class CaptureEvaluation:
     unreadable: int = 0
     ocr: bool = False
     surround: bool = False
-    groups: dict[str, Scores] = field(default_factory=lambda: {"all": Scores(), COUNTED: Scores(), PICKED: Scores()})
+    groups: dict[str, Scores] = field(default_factory=lambda: {"all": Scores(), COUNTED: Scores(), PICKED: Scores(),
+                                                               CHECKED: Scores()})
     misreads: list[tuple[str, str, str]] = field(default_factory=list)
 
 

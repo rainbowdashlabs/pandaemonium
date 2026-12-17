@@ -11,10 +11,14 @@ from pydantic import BaseModel
 from sqlalchemy import delete, select
 
 from db.engine import SessionFactory
+from db.collection import Location
+from db.deck_checks import DeckCheck
+from db.decks import Deck
 from db.pairings import StoredPairing
 from db.users import AppUser
 from recognition.scan import SheetScan
 from services.collection import CollectionRejected, own_location
+from services.deck_checks import CheckRejected, running_check
 from services.decks import DeckRejected, own_deck
 from services.sessions import resolve_session_hash, session_hash
 from web.auth import COOKIE, CurrentUser
@@ -77,6 +81,7 @@ class Pairing:
     expires_at: datetime
     location_id: int | None = None
     deck_id: int | None = None
+    check_id: int | None = None
     booking: Booking = field(default_factory=Booking)
     watchers: set[Mailbox] = field(default_factory=set)
     peers: dict[str, Mailbox] = field(default_factory=dict)
@@ -167,13 +172,20 @@ class Pairings:
         return next((pairing for pairing in map(self.find, tokens) if pairing is not None), None)
 
     def save(self, pairing: Pairing) -> None:
-        """Stores what may change of a pairing: its phone, target, booking settings and the watching page's session."""
+        """
+        Stores what may change of a pairing: its phone, target, booking settings and the watching
+        page's session. A target deleted meanwhile (a location, a deck, a discarded check) is
+        stored as none, while the pairing in memory keeps it, so the phone's frames are refused
+        rather than booked somewhere else.
+        """
         with SessionFactory.begin() as session:
             stored = session.get(StoredPairing, pairing.token)
             if stored is None:
                 return
             stored.phone_seen, stored.phone_left_at = pairing.phone_seen, pairing.phone_left_at
-            stored.location_id, stored.deck_id = pairing.location_id, pairing.deck_id
+            stored.location_id = _existing(session, Location, pairing.location_id)
+            stored.deck_id = _existing(session, Deck, pairing.deck_id)
+            stored.check_id = _existing(session, DeckCheck, pairing.check_id)
             stored.keep_printing, stored.from_stock = pairing.booking.keep_printing, pairing.booking.from_stock
             stored.foil, stored.session_hash = pairing.booking.foil, pairing.session_hash
 
@@ -202,6 +214,11 @@ class Pairings:
                 | (StoredPairing.phone_left_at < now - timedelta(hours=PHONE_GRACE_HOURS))))
 
 
+def _existing(session, model, row_id: int | None) -> int | None:
+    """The id if a row of the model has it, else None."""
+    return row_id if row_id is not None and session.get(model, row_id) is not None else None
+
+
 def _stale(pairing: Pairing, now: datetime) -> bool:
     """Whether a pairing has ended: closed, its code unused past expiry, or its phone gone past the grace time."""
     unused = not pairing.phone_seen and now > pairing.expires_at
@@ -220,7 +237,7 @@ def _restored(session, stored: StoredPairing) -> Pairing | None:
         return None
     left_at = stored.phone_left_at or (datetime.now(UTC) if stored.phone_seen else None)
     return Pairing(token=stored.token, user_id=stored.user_id, username=user.username, expires_at=stored.expires_at,
-                   location_id=stored.location_id, deck_id=stored.deck_id,
+                   location_id=stored.location_id, deck_id=stored.deck_id, check_id=stored.check_id,
                    booking=Booking(keep_printing=stored.keep_printing, from_stock=stored.from_stock, foil=stored.foil),
                    session_hash=stored.session_hash, phone_seen=stored.phone_seen, phone_left_at=left_at)
 
@@ -263,13 +280,15 @@ def end_pairing(token: str, user: CurrentUser) -> None:
     PAIRINGS.end(pairing)
 
 
-def _target_allowed(user_id: int, location_id: int | None, deck_id: int | None) -> bool:
+def _target_allowed(user_id: int, location_id: int | None, deck_id: int | None, check_id: int | None = None) -> bool:
     try:
         with SessionFactory() as session:
             own_location(session, user_id, location_id)
             if deck_id is not None:
                 own_deck(session, user_id, deck_id)
-    except (CollectionRejected, DeckRejected):
+            if check_id is not None:
+                running_check(session, user_id, check_id)
+    except (CollectionRejected, DeckRejected, CheckRejected):
         return False
     return True
 
@@ -288,7 +307,8 @@ def _still_signed_in(pairing: Pairing) -> bool:
 async def _apply_watch_message(pairing: Pairing, text: str | None, peer: str) -> bool:
     """
     Applies a page's message to the pairing: booking settings as on the scan socket, a target
-    `{"target": {"location": id | null, "deck": id | null}}` of the user's own, or a WebRTC message
+    `{"target": {"location": id | null, "deck": id | null, "check": id | null}}` of the user's own
+    (a running deck check counts cards instead of booking them), or a WebRTC message
     for the phone (see `rtc_message`), which goes on marked with the page's `peer` id; False for
     anything else.
     """
@@ -305,11 +325,12 @@ async def _apply_watch_message(pairing: Pairing, text: str | None, peer: str) ->
         try:
             location_id = query_id(_as_text(message["target"].get("location")))
             deck_id = query_id(_as_text(message["target"].get("deck")))
+            check_id = query_id(_as_text(message["target"].get("check")))
         except ValueError:
             return False
-        if not await run_in_threadpool(_target_allowed, pairing.user_id, location_id, deck_id):
+        if not await run_in_threadpool(_target_allowed, pairing.user_id, location_id, deck_id, check_id):
             return False
-        pairing.location_id, pairing.deck_id = location_id, deck_id
+        pairing.location_id, pairing.deck_id, pairing.check_id = location_id, deck_id, check_id
         await run_in_threadpool(PAIRINGS.save, pairing)
         return True
     if not apply_settings(text, pairing.booking):
@@ -427,7 +448,7 @@ def for_phone(answer: dict) -> dict:
         "slots": [{"corners": slot["corners"], "status": slot["status"],
                    "name": (slot["best"] or {}).get("printed_name") or (slot["best"] or {}).get("name")}
                   for slot in answer["slots"]],
-        "added": len(answer["added"]), "reviews": len(answer["reviews"]),
+        "added": len(answer["added"]) + len(answer.get("ticked", [])), "reviews": len(answer["reviews"]),
     }
 
 
@@ -501,7 +522,7 @@ async def phone_scan(websocket: WebSocket) -> None:
                 await websocket.close(code=POLICY_VIOLATION)
                 return
             answer = await run_in_threadpool(scan_frame, pairing.user_id, pairing.location_id, pairing.deck_id, data,
-                                             embedder, scan_state, pairing.booking, names)
+                                             embedder, scan_state, pairing.booking, names, pairing.check_id)
             await websocket.send_json(for_phone(answer))
             pairing.publish(answer)
     except (WebSocketDisconnect, RuntimeError):

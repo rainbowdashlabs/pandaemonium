@@ -127,6 +127,17 @@ together lead to the card the scan was labelled with, and which names were misre
 (newer scans only) and finds and cuts out the card again, so changes to cutting out are measured
 too.
 
+### Checking a deck
+
+"Deck prüfen" on a deck's page checks the physical deck against its list: the scan page (or a
+paired phone) scans the cards one by one, and each card it counts ticks a copy on the list instead
+of booking it; picks in the review list tick too. Commander and main board count, the sideboard
+when chosen, the maybe board never. A check is saved, so it can be paused and taken up again. Its
+result lists what is missing, what is too many and what was ticked; a missing card can be taken off
+the list (its copy at the deck's location goes to no location), a card too many put into the deck
+from the stock, and a difference accepted as it is. The deck's page keeps the checks with their
+outcome.
+
 ### Deck analysis
 
 The analysis checks a deck against targets kept in `backend/src/config/analysis.toml`:

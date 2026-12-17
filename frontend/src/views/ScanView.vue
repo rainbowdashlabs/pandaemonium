@@ -13,16 +13,34 @@ import {
     type ScanSource, scanUrl,
     type SetupMessage,
 } from '../components/scan/scanSocket'
-import {type DeckSummary, fetchDecks, scanIntoDeck, undoDeckScan} from '../api/decks'
+import {type DeckSummary, fetchDeck, fetchDecks, scanIntoDeck, undoDeckScan} from '../api/decks'
 import {dismissCapture, moreCandidates, supersedeCapture} from '../api/captures'
 import {useCameraScan} from '../composables/cameraScan'
 import {LiveViewer, type RtcSignal} from '../composables/livePicture'
 import {usePhonePairing} from '../composables/phonePairing'
 import {phonePageUrl, targetMessage} from '../api/pairing'
+import {type DeckCheck, fetchCheck, finishCheck, tickCard, untickCard} from '../api/deckChecks'
+import {useRoute, useRouter} from 'vue-router'
 import {i18n, t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
 
 const toast = useToast()
+const route = useRoute()
+const router = useRouter()
+
+/** A copy counted for the running deck check, newest first, to take back while checking. */
+interface Ticked {
+    key: number
+    card: ScanCard
+    undone: boolean
+}
+
+let tickKeys = 0
+
+const check = ref<DeckCheck | null>(null)
+const checkDeckName = ref('')
+const ticks = ref<Ticked[]>([])
+const checkId = computed(() => check.value?.id ?? null)
 
 interface Added {
     entryId: number
@@ -102,7 +120,7 @@ let audio: AudioContext | null = null
 const addedCount = computed(() => added.value.filter(entry => !entry.undone).length)
 
 const camera = useCameraScan(video, {
-    url: () => scanUrl(window.location, {locationId: location.value, deckId: deck.value, mode: mode.value}),
+    url: () => scanUrl(window.location, {locationId: location.value, deckId: deck.value, mode: mode.value, checkId: checkId.value}),
     opened: send => send(scanSettings(keepPrinting.value, fromStock.value, foil.value)),
     answered: message => handle(message as ScanMessage),
 })
@@ -114,7 +132,7 @@ function toggleTorch() {
 
 const phone = usePhonePairing({
     opened: send => {
-        send(targetMessage(location.value, deck.value))
+        send(targetMessage(location.value, deck.value, checkId.value))
         send(scanSettings(keepPrinting.value, fromStock.value, foil.value))
     },
     answered: message => handle(message as ScanMessage),
@@ -235,7 +253,11 @@ function handle(message: ScanMessage) {
         reviews.value = result.reviews
         if (result.replaced?.captureId) void supersedeCapture(result.replaced.captureId).catch(() => undefined)
     }
-    if (sound.value && audio && message.added.length) beep(audio)
+    if (message.ticked?.length) {
+        for (const tick of message.ticked) ticks.value.unshift({key: ++tickKeys, card: tick.card, undone: false})
+        void refreshCheck()
+    }
+    if (sound.value && audio && (message.added.length || message.ticked?.length)) beep(audio)
     else if (sound.value && audio && message.reviews.length) beep(audio, 440, 0.2)
 }
 
@@ -305,6 +327,17 @@ async function book(card: ScanCard, printingId: string | null, locationId: numbe
 
 /** Books the card picked in a review like a scan, at the review's location or into its deck. */
 async function choose(review: Review, card: ScanCard) {
+    if (check.value) {
+        try {
+            check.value = await tickCard(check.value.id, card.oracle_id, card.printing_id, review.captureId)
+            ticks.value.unshift({key: ++tickKeys, card, undone: false})
+            reviews.value = reviews.value.filter(other => other.id !== review.id)
+            if (sound.value && audio) beep(audio)
+        } catch (failure) {
+            toast.add({title: errorMessage(failure), color: 'error'})
+        }
+        return
+    }
     const printingId = keepPrinting.value || card.basic_land ? card.printing_id : null
     if (await book(card, printingId, review.locationId, review.deckId, review.captureId)) {
         reviews.value = reviews.value.filter(other => other.id !== review.id)
@@ -366,9 +399,75 @@ function checkText(check: SetupMessage['checks'][number]): string {
     return key ? t(key, check.params) : check.code
 }
 
+/**
+ * The deck check the page counts for, from the `pruefung` query, with its deck's name; none
+ * without the query. A check that cannot be loaded (discarded, say) leaves check mode visibly:
+ * the address loses the query and a toast shows why, so cards are not booked unnoticed. A
+ * finished check opens its result instead.
+ */
+async function loadCheck() {
+    const id = Number(route.query.pruefung)
+    ticks.value = []
+    if (!id) {
+        check.value = null
+        return
+    }
+    try {
+        check.value = await fetchCheck(id)
+        checkDeckName.value = (await fetchDeck(check.value.deck_id)).name
+    } catch (failure) {
+        check.value = null
+        toast.add({title: errorMessage(failure), description: t('deckChecks.leftCheck'), color: 'warning'})
+        await router.replace({name: 'Scan'})
+        return
+    }
+    if (check.value.finished_at) await router.replace({name: 'DeckCheck', params: {id}})
+}
+
+/** Follows a change of the `pruefung` query while the page stays open: the scan and the phone count for the new target. */
+watch(() => route.query.pruefung, async () => {
+    await loadCheck()
+    if (running.value) camera.reconnect()
+    phone.send(targetMessage(location.value, deck.value, checkId.value))
+})
+
+async function refreshCheck() {
+    if (!check.value) return
+    try {
+        check.value = await fetchCheck(check.value.id)
+    } catch (failure) {
+        toast.add({title: errorMessage(failure), color: 'error'})
+    }
+}
+
+/** Takes back one counted copy of the check. */
+async function untick(tick: Ticked) {
+    if (!check.value) return
+    try {
+        check.value = await untickCard(check.value.id, tick.card.oracle_id)
+        tick.undone = true
+    } catch (failure) {
+        toast.add({title: errorMessage(failure), color: 'error'})
+    }
+}
+
+/** Ends the check and shows its result. */
+async function endCheck() {
+    if (!check.value) return
+    try {
+        const id = check.value.id
+        stop()
+        await finishCheck(id)
+        await router.push({name: 'DeckCheck', params: {id}})
+    } catch (failure) {
+        toast.add({title: errorMessage(failure), color: 'error'})
+    }
+}
+
 onMounted(async () => {
     window.addEventListener('resize', measureWindow)
     try {
+        await loadCheck()
         if (await phone.resume()) {
             await drawPairingQr()
             audio ??= new AudioContext()
@@ -393,10 +492,10 @@ onBeforeUnmount(() => {
         <p class="m-0 max-w-2xl text-sm text-muted">{{ t('scan.intro') }}</p>
       </div>
       <div class="flex flex-wrap items-end gap-2">
-        <UFormField :label="t('scan.target')" class="w-52">
+        <UFormField v-if="!check" :label="t('scan.target')" class="w-52">
           <USelect v-model="target" :items="targetItems" class="w-full"/>
         </UFormField>
-        <UFormField v-if="deck === null" :label="t('scan.location')" class="w-52">
+        <UFormField v-if="!check && deck === null" :label="t('scan.location')" class="w-52">
           <LocationSelect v-model="location" :locations="locations"/>
         </UFormField>
         <UButton v-if="!running && !pairing" icon="i-lucide-camera" :loading="status === 'starting'" :label="t('scan.start')" @click="start"/>
@@ -407,9 +506,9 @@ onBeforeUnmount(() => {
         <UButton v-if="!pairing" :icon="mode === 'setup' ? 'i-lucide-scan-line' : 'i-lucide-settings-2'" color="neutral" variant="outline"
                  :label="mode === 'setup' ? t('scan.toScan') : t('scan.toSetup')" @click="mode = mode === 'setup' ? 'scan' : 'setup'"/>
         <UButton to="/scannen/vorlage" icon="i-lucide-printer" color="neutral" variant="outline" :label="t('templates.link')"/>
-        <USwitch v-model="keepPrinting" :label="t('scan.keepPrinting')" :description="t('scan.keepPrintingHint')"/>
-        <USwitch v-model="foil" :label="t('scan.foil')" :description="t('scan.foilHint')"/>
-        <USwitch v-if="deck !== null" v-model="fromStock" :label="t('scan.fromStock')" :description="t('scan.fromStockHint')"/>
+        <USwitch v-if="!check" v-model="keepPrinting" :label="t('scan.keepPrinting')" :description="t('scan.keepPrintingHint')"/>
+        <USwitch v-if="!check" v-model="foil" :label="t('scan.foil')" :description="t('scan.foilHint')"/>
+        <USwitch v-if="!check && deck !== null" v-model="fromStock" :label="t('scan.fromStock')" :description="t('scan.fromStockHint')"/>
         <UButton v-if="torchAvailable" :icon="torch ? 'i-lucide-flashlight' : 'i-lucide-flashlight-off'"
                  color="neutral" variant="ghost" :aria-label="t('scan.torch')" :aria-pressed="torch"
                  @click="toggleTorch"/>
@@ -506,7 +605,28 @@ onBeforeUnmount(() => {
           </UCard>
         </section>
 
-        <section class="flex flex-col gap-2">
+        <section v-if="check" class="flex flex-col gap-2">
+          <h2 class="eyebrow m-0">{{ t('deckChecks.scanTitle', {deck: checkDeckName}) }}</h2>
+          <UProgress :model-value="check.ticked" :max="Math.max(check.expected, 1)"/>
+          <p class="m-0 text-sm">{{ t('deckChecks.progress', {ticked: check.ticked, expected: check.expected}) }}
+            <template v-if="check.extra"> · {{ t('deckChecks.extraCount', {count: check.extra}, check.extra) }}</template>
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <UButton size="sm" icon="i-lucide-flag" :label="t('deckChecks.finish')" @click="endCheck"/>
+            <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-list-checks" :label="t('deckChecks.showResult')"
+                     :to="{name: 'DeckCheck', params: {id: check.id}}"/>
+          </div>
+          <ul class="m-0 flex max-h-[40vh] list-none flex-col divide-y divide-default overflow-y-auto p-0">
+            <li v-for="tick in ticks" :key="tick.key" class="flex items-center gap-3 py-1.5"
+                :class="{'opacity-50 line-through': tick.undone}">
+              <img v-if="tick.card.image_normal" :src="tick.card.image_normal" alt="" class="h-12 rounded-sm"/>
+              <span class="min-w-0 grow truncate font-medium">{{ shownName(tick.card) }}</span>
+              <UButton v-if="!tick.undone" size="sm" color="neutral" variant="ghost" icon="i-lucide-undo-2"
+                       :aria-label="t('scan.undo')" @click="untick(tick)"/>
+            </li>
+          </ul>
+        </section>
+        <section v-else class="flex flex-col gap-2">
           <h2 class="eyebrow m-0">{{ t('scan.addedTitle', {count: addedCount}) }}</h2>
           <p v-if="!added.length" class="m-0 text-sm text-muted">{{ t('scan.nothingYet') }}</p>
           <ul class="m-0 flex max-h-[60vh] list-none flex-col divide-y divide-default overflow-y-auto p-0">

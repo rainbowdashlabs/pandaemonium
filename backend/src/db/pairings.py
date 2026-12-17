@@ -24,6 +24,7 @@ class StoredPairing(Base):
     phone_left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     location_id: Mapped[int | None] = mapped_column(ForeignKey("location.id", ondelete="SET NULL"))
     deck_id: Mapped[int | None] = mapped_column(ForeignKey("deck.id", ondelete="SET NULL"))
+    check_id: Mapped[int | None] = mapped_column(ForeignKey("deck_check.id", ondelete="SET NULL"))
     keep_printing: Mapped[bool] = mapped_column(Boolean, default=False)
     from_stock: Mapped[bool] = mapped_column(Boolean, default=True)
     foil: Mapped[bool] = mapped_column(Boolean, default=False)
