@@ -91,3 +91,15 @@ export const startRescan = () => request<void>('POST', '/captures/rescan')
 export const applyRescan = (id: string) => request<Capture>('POST', `/captures/${encodeURIComponent(id)}/apply`)
 export const ignoreRescan = (id: string) => request<void>('POST', `/captures/${encodeURIComponent(id)}/ignore`)
 export const applyCertainRescans = () => request<{ applied: number }>('POST', '/captures/apply-certain')
+
+/** How an admin's rescan of all users' scans stands. */
+export interface AllRescanStatus {
+    running: boolean
+    done: number
+    total: number
+    finished_at: string | null
+    error: string | null
+}
+
+export const fetchAllRescanStatus = () => request<AllRescanStatus>('GET', '/admin/captures/rescan')
+export const startAllRescan = () => request<void>('POST', '/admin/captures/rescan')

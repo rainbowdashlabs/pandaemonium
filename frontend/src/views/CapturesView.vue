@@ -2,10 +2,11 @@
 import {useConfirm} from '@emberbox/ui'
 import {onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {
-    applyCertainRescans, applyRescan, type Capture, type CaptureOutcome, deleteCapture, deleteCapturesBefore, fetchCaptures,
+    type AllRescanStatus, applyCertainRescans, applyRescan, type Capture, fetchAllRescanStatus, startAllRescan, type CaptureOutcome, deleteCapture, deleteCapturesBefore, fetchCaptures,
     fetchRescanStatus, formatBytes, formatShare, ignoreRescan, type RescanStatus, startRescan,
 } from '../api/captures'
 import CaptureTile from '../components/captures/CaptureTile.vue'
+import {useSession} from '../session'
 import {t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
 
@@ -20,7 +21,10 @@ const total = ref(0)
 const used = ref(0)
 const outcome = ref<CaptureOutcome | 'all' | 'differs'>('all')
 const rescan = ref<RescanStatus | null>(null)
+const allRescan = ref<AllRescanStatus | null>(null)
+const session = useSession()
 let polling: ReturnType<typeof setInterval> | undefined
+let allPolling: ReturnType<typeof setInterval> | undefined
 const before = ref('')
 const loading = ref(false)
 const outcomeItems = [{label: t('captures.allOutcomes'), value: 'all'},
@@ -87,6 +91,33 @@ async function refreshRescan() {
     }
 }
 
+/** For admins: how the rescan of all users stands; while it runs, again every two seconds, then the own status and list. */
+async function refreshAllRescan() {
+    if (!session.isAdmin.value) return
+    const wasRunning = allRescan.value?.running ?? false
+    try {
+        allRescan.value = await fetchAllRescanStatus()
+    } catch (failure) {
+        toast.add({title: errorMessage(failure), color: 'error'})
+        return
+    }
+    if (allRescan.value.running && !allPolling) allPolling = setInterval(() => void refreshAllRescan(), 2000)
+    if (!allRescan.value.running) {
+        clearInterval(allPolling)
+        allPolling = undefined
+        if (wasRunning) await Promise.all([load(), refreshRescan()])
+    }
+}
+
+async function runAllRescan() {
+    try {
+        await startAllRescan()
+    } catch (failure) {
+        toast.add({title: errorMessage(failure), color: 'error'})
+    }
+    await refreshAllRescan()
+}
+
 async function runRescan() {
     try {
         await startRescan()
@@ -120,8 +151,12 @@ watch(outcome, () => void load())
 onMounted(() => {
     void load()
     void refreshRescan()
+    void refreshAllRescan()
 })
-onBeforeUnmount(() => clearInterval(polling))
+onBeforeUnmount(() => {
+    clearInterval(polling)
+    clearInterval(allPolling)
+})
 </script>
 
 <template>
@@ -148,6 +183,13 @@ onBeforeUnmount(() => clearInterval(polling))
           </span>
         </div>
         <UAlert v-if="rescan?.error" color="error" variant="subtle" :title="t('captures.rescanFailed')"/>
+        <div v-if="session.isAdmin.value" class="flex flex-wrap items-center gap-2">
+          <UButton color="neutral" variant="outline" icon="i-lucide-users" :loading="allRescan?.running"
+                   :disabled="allRescan?.running" :label="t('captures.rescanAll')" @click="runAllRescan"/>
+          <span v-if="allRescan?.running" class="text-sm">{{ t('captures.rescanProgress', {done: allRescan.done, total: allRescan.total}) }}</span>
+          <span v-else-if="allRescan?.finished_at" class="text-sm text-muted">{{ t('captures.rescanAllDone') }}</span>
+        </div>
+        <UAlert v-if="allRescan?.error" color="error" variant="subtle" :title="t('captures.rescanFailed')"/>
       </div>
     </UCard>
     <div class="flex flex-wrap items-end gap-3">

@@ -133,6 +133,8 @@ export default {
         rescanProgress: '{done} von {total} geprüft …',
         rescanDone: 'Fertig: {count} Scans weichen ab.',
         rescanFailed: 'Das erneute Erkennen ist abgebrochen.',
+        rescanAll: 'Scans aller Nutzer erneut erkennen',
+        rescanAllDone: 'Alle Scans geprüft; jeder Nutzer sieht seine Abweichungen auf seiner Scans-Seite.',
         accuracy: 'Bei {picks} selbst gewählten Karten trifft die Erkennung jetzt {hits} ({share}).',
         rescanSees: 'Jetzt erkannt: {name} ({margin} Abstand)',
         apply: 'Übernehmen',
