@@ -43,6 +43,13 @@ const FORMAT_ITEMS = FORMATS.map((value): {label: string, value: string} => ({la
 const mechanicItems = computed(() => tags.value.filter(tag => tag.kind === 'mechanic')
     .map(tag => ({label: tagLabel(tag.name), value: tag.name})))
 
+const shownFormat = ref<string | null>(null)
+/** Whether another format would suit the deck better than its own; a deck too small for every format gains nothing from the comparison. */
+const betterFormats = computed(() => (deck.value?.other_formats ?? []).some(fit => fit.issues.length < (deck.value?.issues.length ?? 0)))
+const fittingFormats = computed(() => deck.value?.other_formats?.filter(fit => !fit.issues.length) ?? [])
+const nearestFormats = computed(() => fittingFormats.value.length ? [] : (deck.value?.other_formats ?? []).slice(0, 3))
+const shownFit = computed(() => deck.value?.other_formats?.find(fit => fit.format === shownFormat.value) ?? null)
+
 const search = ref('')
 const words = computed(() => searchWords(search.value))
 
@@ -211,6 +218,18 @@ onMounted(async () => {
           <ul class="m-0 list-disc pl-5">
             <li v-for="(issue, index) in deck.issues" :key="index">{{ issueText(issue) }}</li>
           </ul>
+          <div v-if="betterFormats" class="mt-2 flex flex-wrap items-center gap-1">
+            <span>{{ fittingFormats.length ? t('decks.validIn') : t('decks.nearestFormats') }}</span>
+            <UButton v-for="fit in fittingFormats.length ? fittingFormats : nearestFormats" :key="fit.format" size="xs"
+                     :color="fit.issues.length ? 'neutral' : 'success'" variant="soft"
+                     :label="fit.issues.length ? t('decks.formatIssues', {format: t(`formats.${fit.format}`), count: fit.issues.length}, fit.issues.length)
+                                               : t(`formats.${fit.format}`)"
+                     @click="shownFormat = shownFormat === fit.format ? null : fit.format"/>
+          </div>
+          <ul v-if="betterFormats && shownFit?.issues.length" class="m-0 mt-1 list-disc pl-5">
+            <li v-for="(issue, index) in shownFit.issues" :key="index">{{ issueText(issue) }}</li>
+          </ul>
+          <p v-else-if="betterFormats && shownFit" class="m-0 mt-1">{{ t('decks.formatClean', {format: t(`formats.${shownFit.format}`)}) }}</p>
         </template>
       </UAlert>
 

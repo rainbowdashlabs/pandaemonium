@@ -38,6 +38,12 @@ export interface Issue {
     params: Record<string, string | number>
 }
 
+/** Another format the deck was checked against, and the rules it would break there. */
+export interface FormatFit {
+    format: string
+    issues: Issue[]
+}
+
 export interface Deck {
     id: number
     name: string
@@ -46,6 +52,7 @@ export interface Deck {
     mechanics: string[]
     cards: DeckCard[]
     issues: Issue[]
+    other_formats?: FormatFit[]
     updated_at: string
 }
 

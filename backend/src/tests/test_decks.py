@@ -39,6 +39,8 @@ class DecksTest(DatabaseTestCase):
     def test_create_change_list_and_delete(self):
         deck = self.deck()
         self.assertEqual(["deck.size.minimum"], [issue["code"] for issue in deck["issues"]])
+        self.assertEqual({"standard", "pioneer", "legacy", "vintage", "pauper"},
+                         {fit["format"] for fit in deck["other_formats"]})
         changed = self.alice.patch(f"/api/decks/{deck['id']}", json={"name": "Green", "format": "commander",
                                                                      "mechanics": ["tokens", "tokens"]}).json()
         self.assertEqual(("Green", "commander", ["tokens"]), (changed["name"], changed["format"], changed["mechanics"]))

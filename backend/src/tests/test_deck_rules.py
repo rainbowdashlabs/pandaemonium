@@ -1,7 +1,7 @@
 import unittest
 
 from db.cards import Card
-from services.deck_rules import DeckLine, can_be_commander, check_deck, copy_limit, is_commander_pair
+from services.deck_rules import DeckLine, can_be_commander, check_deck, copy_limit, is_commander_pair, other_formats
 from services.decks import export_name
 
 
@@ -113,6 +113,24 @@ class DeckRulesTest(unittest.TestCase):
 
     def test_commanders_in_a_constructed_deck_are_flagged(self):
         self.assertIn("deck.commanderInFormat", codes(check_deck("modern", [DeckLine(ATRAXA, "commander", 1), *filler(60)])))
+
+
+class OtherFormatsTest(unittest.TestCase):
+    def test_a_constructed_deck_is_checked_against_the_other_constructed_formats_fewest_issues_first(self):
+        old_card = Card(oracle_id="Old", name="Old", type_line="Instant", color_identity=[], oracle_text="", keywords=[],
+                        legalities={"vintage": "legal", "legacy": "legal", "modern": "not_legal"})
+        lines = [DeckLine(old_card, "main", 4), *filler(56)]
+        fits = other_formats("modern", lines)
+        names = [name for name, _ in fits]
+        self.assertNotIn("modern", names)
+        self.assertNotIn("commander", names)
+        self.assertEqual({"standard", "pioneer", "legacy", "vintage", "pauper"}, set(names))
+        self.assertEqual("vintage", names[0])
+        self.assertEqual([], fits[0][1])
+        self.assertEqual([len(issues) for _, issues in fits], sorted(len(issues) for _, issues in fits))
+
+    def test_a_commander_deck_has_no_other_format_of_its_kind(self):
+        self.assertEqual([], other_formats("commander", [DeckLine(ATRAXA, "commander", 1), *filler(10)]))
 
 
 class ExportNameTest(unittest.TestCase):
