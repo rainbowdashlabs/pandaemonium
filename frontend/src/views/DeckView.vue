@@ -16,6 +16,7 @@ import DeckTogether from '../components/decks/DeckTogether.vue'
 import DeckBuilder from '../components/decks/DeckBuilder.vue'
 import DeckListModals from '../components/decks/DeckListModals.vue'
 import OwnershipBadge from '../components/decks/OwnershipBadge.vue'
+import {type CheckSummary, fetchDeckChecks, startCheck} from '../api/deckChecks'
 import {matchesSearch, searchWords} from '../components/decks/deckSearch'
 import {i18n, t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
@@ -85,9 +86,33 @@ function issueText(issue: Deck['issues'][number]): string {
 async function load() {
     try {
         deck.value = await fetchDeck(Number(route.params.id))
+        checks.value = await fetchDeckChecks(deck.value.id)
     } catch (failure) {
         error.value = errorMessage(failure)
     }
+}
+
+const checks = ref<CheckSummary[]>([])
+const checking = ref(false)
+const checkSide = ref(false)
+const runningCheck = computed(() => checks.value.find(check => check.finished_at === null) ?? null)
+
+/** Starts checking the physical deck (or takes up its running check) and opens the scan page for it. */
+async function beginCheck() {
+    if (!deck.value) return
+    try {
+        const check = await startCheck(deck.value.id, checkSide.value)
+        checking.value = false
+        await router.push({name: 'Scan', query: {pruefung: check.id}})
+    } catch (failure) {
+        toast.add({title: errorMessage(failure), color: 'error'})
+    }
+}
+
+function checkOutcome(check: CheckSummary): string {
+    if (check.finished_at === null) return t('deckChecks.running')
+    if (!check.missing && !check.extra) return t('deckChecks.historyComplete')
+    return t('deckChecks.historyDiff', {missing: check.missing ?? 0, extra: check.extra ?? 0})
 }
 
 let latestChange = 0
@@ -200,6 +225,10 @@ onMounted(async () => {
         <div class="flex flex-wrap gap-2">
           <UButton icon="i-lucide-plus" :label="t('decks.addCard')" @click="adding = true"/>
           <UButton icon="i-lucide-map-pin" color="neutral" variant="outline" :label="t('decks.pull')" @click="listMode = 'pull'"/>
+          <UButton v-if="runningCheck" icon="i-lucide-list-checks" color="neutral" variant="outline" :label="t('deckChecks.resume')"
+                   :to="{name: 'Scan', query: {pruefung: runningCheck.id}}"/>
+          <UButton v-else icon="i-lucide-list-checks" color="neutral" variant="outline" :label="t('deckChecks.start')"
+                   @click="checking = true"/>
           <UDropdownMenu :items="[[
             {label: t('decks.import'), icon: 'i-lucide-file-down', onSelect: () => { listMode = 'import' }},
             {label: t('decks.export'), icon: 'i-lucide-file-up', onSelect: () => { listMode = 'export' }},
@@ -277,6 +306,28 @@ onMounted(async () => {
       <CardDetailModal :oracle-id="selected" @close="selected = null"/>
       <AddToDeckModal v-model:open="adding" :deck="deck" :identity="commanderIdentity" @add="addCard"/>
       <DeckListModals :deck="deck" :mode="listMode" @close="listMode = null" @imported="load"/>
+      <UModal v-model:open="checking" :title="t('deckChecks.startTitle')" :description="t('deckChecks.startText')">
+        <template #body>
+          <USwitch v-model="checkSide" :label="t('deckChecks.includeSide')"/>
+        </template>
+        <template #footer>
+          <UButton icon="i-lucide-scan-line" :label="t('deckChecks.startScan')" @click="beginCheck"/>
+        </template>
+      </UModal>
+
+      <section v-if="tab === 'cards' && checks.length" class="flex flex-col gap-2">
+        <h2 class="eyebrow m-0">{{ t('deckChecks.history') }}</h2>
+        <ul class="m-0 flex list-none flex-col divide-y divide-default rounded-md border border-default p-0">
+          <li v-for="check in checks" :key="check.id" class="flex items-center justify-between gap-3 px-3 py-1.5">
+            <RouterLink :to="{name: 'DeckCheck', params: {id: check.id}}" class="hover:underline">
+              {{ new Date(check.started_at).toLocaleString('de-DE') }}
+            </RouterLink>
+            <span class="text-sm" :class="check.finished_at && !check.missing && !check.extra ? 'text-success' : 'text-muted'">
+              {{ checkOutcome(check) }}
+            </span>
+          </li>
+        </ul>
+      </section>
 
       <UModal v-model:open="editing" :title="t('decks.settings')">
         <template #body>

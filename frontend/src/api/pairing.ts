@@ -26,7 +26,8 @@ export function watchUrl(location: Pick<Location, 'protocol' | 'host'>, token: s
     return `${scheme}://${location.host}/api/scan/watch?${new URLSearchParams({pairing: token})}`
 }
 
-/** The message that sets where the paired phone's cards are booked: a location (or none), or a deck. */
-export function targetMessage(locationId: number | null, deckId: number | null): string {
+/** The message that sets where the paired phone's cards are booked: a location (or none), or a deck; or the running deck check its cards count for. */
+export function targetMessage(locationId: number | null, deckId: number | null, checkId: number | null = null): string {
+    if (checkId) return JSON.stringify({target: {location: null, deck: null, check: checkId}})
     return JSON.stringify({target: {location: deckId === null ? locationId : null, deck: deckId}})
 }

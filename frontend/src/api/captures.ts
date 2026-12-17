@@ -4,7 +4,7 @@ import type {ScanCard} from '../components/scan/scanSocket'
 import {searchParams} from './cards'
 
 /** How a kept scan ended: counted, picked or turned down in the review list, still open, or replaced by a newer suggestion. */
-export type CaptureOutcome = 'counted' | 'picked' | 'dismissed' | 'open' | 'superseded'
+export type CaptureOutcome = 'counted' | 'picked' | 'checked' | 'dismissed' | 'open' | 'superseded'
 
 /** A kept scan decision with how sure the recognition was. */
 export interface Capture {

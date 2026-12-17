@@ -60,6 +60,7 @@ export interface FrameMessage {
     template: string | null
     slots: ScanSlot[]
     added: { slot: number, entry_id: number, quantity: number, set_code: string | null, foil: boolean, card: ScanCard, source: ScanSource | null }[]
+    ticked?: { slot: number, card: ScanCard, scanned: number }[]
     reviews: { slot: number, review_id: string, capture_id: string | null, candidates: ScanCard[] }[]
 }
 
@@ -91,13 +92,15 @@ export interface ScanTarget {
     locationId: number | null
     deckId: number | null
     mode: 'scan' | 'setup'
+    checkId?: number | null
 }
 
 /** The address of the scan socket on this host for a target; how cards are booked follows as a message once it is open (`scanSettings`). */
 export function scanUrl(location: Pick<Location, 'protocol' | 'host'>, target: ScanTarget): string {
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
     const params = new URLSearchParams()
-    if (target.deckId !== null) params.set('deck', String(target.deckId))
+    if (target.checkId) params.set('check', String(target.checkId))
+    else if (target.deckId !== null) params.set('deck', String(target.deckId))
     else if (target.locationId !== null) params.set('location', String(target.locationId))
     if (target.mode === 'setup') params.set('mode', 'setup')
     const query = params.toString()

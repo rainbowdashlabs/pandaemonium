@@ -11,6 +11,9 @@ from pydantic import BaseModel
 from sqlalchemy import delete, select
 
 from db.engine import SessionFactory
+from db.collection import Location
+from db.deck_checks import DeckCheck
+from db.decks import Deck
 from db.pairings import StoredPairing
 from db.users import AppUser
 from recognition.scan import SheetScan
@@ -169,13 +172,20 @@ class Pairings:
         return next((pairing for pairing in map(self.find, tokens) if pairing is not None), None)
 
     def save(self, pairing: Pairing) -> None:
-        """Stores what may change of a pairing: its phone, target, booking settings and the watching page's session."""
+        """
+        Stores what may change of a pairing: its phone, target, booking settings and the watching
+        page's session. A target deleted meanwhile (a location, a deck, a discarded check) is
+        stored as none, while the pairing in memory keeps it, so the phone's frames are refused
+        rather than booked somewhere else.
+        """
         with SessionFactory.begin() as session:
             stored = session.get(StoredPairing, pairing.token)
             if stored is None:
                 return
             stored.phone_seen, stored.phone_left_at = pairing.phone_seen, pairing.phone_left_at
-            stored.location_id, stored.deck_id, stored.check_id = pairing.location_id, pairing.deck_id, pairing.check_id
+            stored.location_id = _existing(session, Location, pairing.location_id)
+            stored.deck_id = _existing(session, Deck, pairing.deck_id)
+            stored.check_id = _existing(session, DeckCheck, pairing.check_id)
             stored.keep_printing, stored.from_stock = pairing.booking.keep_printing, pairing.booking.from_stock
             stored.foil, stored.session_hash = pairing.booking.foil, pairing.session_hash
 
@@ -202,6 +212,11 @@ class Pairings:
             session.execute(delete(StoredPairing).where(
                 (~StoredPairing.phone_seen & (StoredPairing.expires_at < now))
                 | (StoredPairing.phone_left_at < now - timedelta(hours=PHONE_GRACE_HOURS))))
+
+
+def _existing(session, model, row_id: int | None) -> int | None:
+    """The id if a row of the model has it, else None."""
+    return row_id if row_id is not None and session.get(model, row_id) is not None else None
 
 
 def _stale(pairing: Pairing, now: datetime) -> bool:

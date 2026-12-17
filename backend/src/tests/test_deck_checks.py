@@ -150,3 +150,24 @@ class DeckCheckTest(DatabaseTestCase):
         self.assertEqual([0, 0, 1], [answer["added"] for answer in answers])
         self.assertEqual(1, self.alice.get(f"/api/checks/{check['id']}").json()["ticked"])
         self.assertEqual(0, self.alice.get("/api/collection").json()["total_entries"])
+
+    def test_a_discarded_check_a_phone_scans_for_refuses_frames_without_breaking_the_pairing(self):
+        check = self.start()
+        token = self.alice.post("/api/scan/pairings").json()["token"]
+        phone_client = app_client()
+        with self.alice.websocket_connect(f"/api/scan/watch?pairing={token}", headers=ORIGIN) as watch:
+            watch.receive_json()
+            watch.send_text(f'{{"target": {{"location": null, "deck": null, "check": {check["id"]}}}}}')
+            with phone_client.websocket_connect(f"/api/scan/phone?pairing={token}", headers=ORIGIN) as phone:
+                phone.receive_json()
+                watch.receive_json()
+                self.assertEqual(204, self.alice.delete(f"/api/checks/{check['id']}").status_code)
+                phone.send_bytes(self.elves)
+                self.assertEqual({"type": "error", "detail": "check.notFound"}, phone.receive_json())
+                watch.receive_json()
+            watch.receive_json()
+            watch.send_text('{"foil": "yes"}')
+            with phone_client.websocket_connect(f"/api/scan/phone?pairing={token}", headers=ORIGIN) as phone:
+                self.assertEqual("paired", phone.receive_json()["type"])
+        self.assertEqual(0, self.alice.get("/api/collection").json()["total_entries"])
+        phone_client.close()
