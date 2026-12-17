@@ -20,6 +20,7 @@ Postgres database with the [pgvector](https://github.com/pgvector/pgvector) exte
 | `CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from elsewhere |
 | `LOG_FORMAT` | `json` in the image | `json` writes ECS JSON lines to stdout |
 | `CARD_SYNC_HOURS` | `24` | How often cards and printings are imported from Scryfall; `0` switches it off |
+| `CARD_LANGUAGES` | `en,de` | Languages whose printings are imported (English always): their images join the recognition index, so cards in those languages are recognised, and their printed names are searchable. More than English reads Scryfall's `all_cards` file (a few GB) instead of `default_cards`; the first image run after adding a language takes hours. Printings that exist only in a language not listed (some Japanese promos) are left out; printings without a scan of their own are not indexed. Removing a language removes its printings unless a collection names them |
 | `TAG_SYNC_HOURS` | `168` | How often roles and mechanics are fetched from Scryfall's search; `0` switches it off |
 | `IMAGE_SYNC_HOURS` | `24` | How often printings without an image embedding are added to the recognition index; `0` switches it off |
 | `EMBEDDING_MODEL` | `Qdrant/Unicom-ViT-B-32` | fastembed image model of the recognition index; another model must also make 512-number vectors, and changing it rebuilds the index, during which scans find few cards |

@@ -6,7 +6,7 @@ from db.engine import SessionFactory
 from services.card_data import sync_cards
 from services.card_list import CardMatcher, ListLine, parse_csv, parse_list, parse_text
 from tests.database import DatabaseTestCase
-from tests.scryfall_fixtures import DELVER, SOL_RING, FakeScryfall
+from tests.scryfall_fixtures import DELVER, GERMAN_ELVES, LLANOWAR, SOL_RING, FakeScryfall
 
 MANABOX = (
     "Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall ID,Purchase price,Misprint,"
@@ -32,8 +32,10 @@ class ParseTest(unittest.TestCase):
 
     def test_moxfield_csv(self):
         line = parse_list(MOXFIELD)[0]
-        self.assertEqual(("Delver of Secrets", 3, "isd", "51"),
-                         (line.name, line.quantity, line.set_code, line.collector_number))
+        self.assertEqual(("Delver of Secrets", 3, "isd", "51", "en"),
+                         (line.name, line.quantity, line.set_code, line.collector_number, line.lang))
+        german = parse_list(MOXFIELD.replace('"English"', '"German"'))[0]
+        self.assertEqual("de", german.lang)
 
     def test_semicolon_csv_without_quantity_counts_one_each(self):
         lines = parse_csv("Name;Set\nSol Ring;c21\n")
@@ -100,3 +102,25 @@ class MatchTest(DatabaseTestCase):
         result = CardMatcher(self.session).match([ListLine(name="Sol Ring", quantity=99_999_999_999),
                                                   ListLine(name="Sol Ring", quantity=5)])
         self.assertEqual([9999], [line.quantity for line in result.matched])
+
+
+class LanguageMatchTest(DatabaseTestCase):
+    def setUp(self):
+        super().setUp()
+        with tempfile.TemporaryDirectory() as directory:
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
+
+    def test_set_and_number_pick_the_line_language_else_english(self):
+        lines = [
+            ListLine(name="Llanowar Elves", set_code="m19", collector_number="314", lang="de"),
+            ListLine(name="Llanowar Elves", set_code="m19", collector_number="314"),
+            ListLine(name="Delver of Secrets", set_code="isd", collector_number="51", lang="fr"),
+        ]
+        found = {line.printing_id for line in CardMatcher(self.session).match(lines).matched}
+        self.assertEqual({GERMAN_ELVES, "66666666-6666-6666-6666-666666666666", "77777777-7777-7777-7777-777777777777"},
+                         found)
+
+    def test_german_names_match_their_card(self):
+        lines = [ListLine(name="Elfen von Llanowar", quantity=2), ListLine(name="geheimnissucher")]
+        found = {(line.oracle_id, line.quantity) for line in CardMatcher(self.session).match(lines).matched}
+        self.assertEqual({(LLANOWAR, 2), (DELVER, 1)}, found)

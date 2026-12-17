@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     text_embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_model: str = "Qdrant/Unicom-ViT-B-32"
     recognition_min_margin: float = 0.05
+    card_languages: str = "en,de"
     analysis_targets: Path | None = None
 
     model_config = SettingsConfigDict(env_file=".env")
@@ -34,6 +35,11 @@ class Settings(BaseSettings):
     @property
     def model_dir(self) -> Path:
         return self.data_dir / "models"
+
+    @property
+    def languages(self) -> list[str]:
+        """The languages whose printings the card sync imports, English always among them."""
+        return sorted({"en"} | {code.strip().lower() for code in self.card_languages.split(",") if code.strip()})
 
     @property
     def origins(self) -> list[str]:

@@ -18,6 +18,7 @@ export interface Entry {
     location: string | null
     printing_id: string | null
     set_code: string | null
+    lang: string | null
     updated_at: string
 }
 

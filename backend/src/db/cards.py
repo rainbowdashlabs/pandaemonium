@@ -42,7 +42,7 @@ class Card(Base):
 
 
 class Printing(Base):
-    """One printing of a card in a set, with its images."""
+    """One printing of a card in a set, with its images; `printed_name` is the name printed on a non-English printing."""
 
     __tablename__ = "printing"
 
@@ -52,6 +52,7 @@ class Printing(Base):
     set_name: Mapped[str] = mapped_column(Text)
     collector_number: Mapped[str] = mapped_column(String(32))
     lang: Mapped[str] = mapped_column(String(8))
+    printed_name: Mapped[str | None] = mapped_column(Text)
     released_at: Mapped[date | None] = mapped_column(Date)
     image_normal: Mapped[str | None] = mapped_column(Text)
     image_art_crop: Mapped[str | None] = mapped_column(Text)
@@ -60,6 +61,8 @@ class Printing(Base):
     __table_args__ = (
         Index("ix_printing_oracle_id", "oracle_id"),
         Index("ix_printing_set_code_collector_number", "set_code", "collector_number"),
+        Index("ix_printing_printed_name_trgm", "printed_name", postgresql_using="gin",
+              postgresql_ops={"printed_name": "gin_trgm_ops"}),
     )
 
 

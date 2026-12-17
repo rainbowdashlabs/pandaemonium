@@ -1,6 +1,6 @@
 import gzip
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from datetime import UTC, date, datetime
 from itertools import islice
 from pathlib import Path
@@ -25,9 +25,16 @@ class ImplausibleImport(RuntimeError):
     """An import holds far fewer rows than the table, which points at a broken file rather than at removed cards."""
 
 
-def _check_plausible(session: Session, table, imported: int, min_share: float) -> None:
-    """Refuses an import that holds nothing or less than `min_share` of the rows already there, before anything is deleted."""
-    existing = session.scalar(select(func.count()).select_from(table))
+NO_SCAN = {"missing", "placeholder"}
+
+
+def _check_plausible(session: Session, table, imported: int, min_share: float, where=None) -> None:
+    """
+    Refuses an import that holds nothing or less than `min_share` of the rows already there (those
+    matching `where`, if given), before anything is deleted.
+    """
+    query = select(func.count()).select_from(table)
+    existing = session.scalar(query.where(where) if where is not None else query)
     if imported == 0 or imported < existing * min_share:
         raise ImplausibleImport(f"{table.name}: {imported} rows imported, {existing} present")
 
@@ -47,6 +54,9 @@ def _joined(card: dict, field: str, separator: str) -> str:
 
 
 def _image(card: dict, size: str) -> str | None:
+    """The image of the size, None where Scryfall has no scan of this printing and serves a stand-in."""
+    if card.get("image_status") in NO_SCAN:
+        return None
     images = card.get("image_uris") or (_faces(card)[0].get("image_uris") or {})
     return images.get(size)
 
@@ -94,6 +104,16 @@ def card_row(card: dict, now: datetime) -> dict:
     }
 
 
+def _printed_name(card: dict) -> str | None:
+    """The name printed on a non-English printing, faces joined like the card's name; None for English."""
+    if card.get("lang", "en") == "en":
+        return None
+    if card.get("printed_name"):
+        return card["printed_name"]
+    names = [face.get("printed_name") or face.get("name", "") for face in card.get("card_faces", [])]
+    return " // ".join(names) if any(names) else None
+
+
 def printing_row(card: dict, now: datetime) -> dict:
     """The `printing` row of one printing from Scryfall's bulk data."""
     released = card.get("released_at")
@@ -104,6 +124,7 @@ def printing_row(card: dict, now: datetime) -> dict:
         "set_name": card.get("set_name", ""),
         "collector_number": card.get("collector_number", ""),
         "lang": card.get("lang", "en"),
+        "printed_name": _printed_name(card),
         "released_at": date.fromisoformat(released) if released else None,
         "image_normal": _image(card, "normal"),
         "image_art_crop": _image(card, "art_crop"),
@@ -165,7 +186,8 @@ def import_cards(session: Session, entries: Iterable[dict], min_share: float = M
     return count
 
 
-def import_printings(session: Session, entries: Iterable[dict], min_share: float = MIN_SHARE) -> int:
+def import_printings(session: Session, entries: Iterable[dict], min_share: float = MIN_SHARE,
+                     languages: Collection[str] = ("en",)) -> int:
     """
     Inserts or updates every paper printing of a known card and returns how many there were.
     Digital-only printings are left out, since nobody scans them; printings of cards the oracle
@@ -173,14 +195,15 @@ def import_printings(session: Session, entries: Iterable[dict], min_share: float
     deleted unless a collection names them, and with them cards left without any paper printing,
     such as Arena-only cards, unless someone owns them. Keeping named printings also keeps the
     collection's slots unique, which clearing their printing could break. Both deletions wait for a
-    plausible import, as for cards.
+    plausible import, as for cards; the import is measured against the printings present in its
+    `languages`, so dropping a language removes that language's printings instead of failing.
     """
     now = datetime.now(UTC)
     known = set(session.scalars(select(Card.oracle_id)))
     rows = (printing_row(entry, now) for entry in entries
             if _is_card_object(entry) and "paper" in entry.get("games", ["paper"]) and _oracle_id(entry) in known)
     count = _upsert(session, Printing.__table__, rows, "scryfall_id")
-    _check_plausible(session, Printing.__table__, count, min_share)
+    _check_plausible(session, Printing.__table__, count, min_share, Printing.lang.in_(list(languages)))
     session.execute(delete(Printing).where(
         Printing.updated_at < now, ~exists().where(CollectionEntry.printing_id == Printing.scryfall_id)))
     session.execute(delete(Card).where(~exists().where(Printing.oracle_id == Card.oracle_id), unreferenced()))

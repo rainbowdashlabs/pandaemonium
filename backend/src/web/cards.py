@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import Select, case, func, literal, select
+from sqlalchemy import Select, case, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.types import String
 
@@ -41,6 +41,8 @@ class PrintingView(BaseModel):
     set_name: str
     collector_number: str
     image_normal: str | None
+    lang: str
+    printed_name: str | None
 
 
 class CardDetail(CardSummary):
@@ -69,9 +71,20 @@ def _escape_like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+PRINTED_NAME_MIN = 3
+
+
 def name_condition(text: str):
-    """Card names containing the text, without case; `%` and `_` in the text match themselves."""
-    return Card.name.ilike(f"%{_escape_like(text)}%", escape="\\")
+    """
+    Cards whose name, or the printed name of one of their printings (a German card's name, say),
+    contains the text, without case; `%` and `_` in the text match themselves. Printed names are
+    searched from PRINTED_NAME_MIN characters on, where the trigram index helps.
+    """
+    pattern = f"%{_escape_like(text)}%"
+    if len(text.strip()) < PRINTED_NAME_MIN:
+        return Card.name.ilike(pattern, escape="\\")
+    return or_(Card.name.ilike(pattern, escape="\\"),
+               Card.oracle_id.in_(select(Printing.oracle_id).where(Printing.printed_name.ilike(pattern, escape="\\"))))
 
 
 def tag_condition(tag: str):
@@ -131,14 +144,16 @@ def card_detail(oracle_id: str, _: CurrentUser, session: DatabaseSession) -> Car
         raise HTTPException(status_code=404, detail="card.notFound")
     tags = session.scalars(select(CardTag.tag).where(CardTag.oracle_id == card.oracle_id).order_by(CardTag.tag)).all()
     printings = session.scalars(select(Printing).where(Printing.oracle_id == card.oracle_id)
-                                .order_by(Printing.released_at.desc().nulls_last(), Printing.set_code)).all()
+                                .order_by(Printing.released_at.desc().nulls_last(), Printing.set_code,
+                                          Printing.lang != "en", Printing.lang)).all()
     summary = CardSummary.of(card).model_dump()
     return CardDetail(
         **summary, oracle_text=card.oracle_text, keywords=card.keywords, legalities=card.legalities,
         edhrec_rank=card.edhrec_rank, tags=[tag for tag in tags if tag in BY_NAME],
         printings=[PrintingView(scryfall_id=printing.scryfall_id, set_code=printing.set_code,
                                 set_name=printing.set_name, collector_number=printing.collector_number,
-                                image_normal=printing.image_normal) for printing in printings],
+                                image_normal=printing.image_normal, lang=printing.lang,
+                                printed_name=printing.printed_name) for printing in printings],
     )
 
 

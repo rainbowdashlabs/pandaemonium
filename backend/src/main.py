@@ -78,7 +78,7 @@ async def lifespan(application: FastAPI):
     application.state.text_embedder = text_embedder
     threading.Thread(target=_load_model, args=(embedder,), name="model-load", daemon=True).start()
     runner = JobRunner(SessionFactory, {
-        JobKind.CARDS: lambda: sync_cards(SessionFactory, scryfall, settings.card_data_dir),
+        JobKind.CARDS: lambda: sync_cards(SessionFactory, scryfall, settings.card_data_dir, settings.languages),
         JobKind.TAGS: lambda: sync_tags(SessionFactory, scryfall),
         JobKind.IMAGES: lambda: build_index(SessionFactory, client, embedder),
         JobKind.TEXTS: lambda: build_text_index(SessionFactory, text_embedder),

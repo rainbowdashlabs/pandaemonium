@@ -57,6 +57,7 @@ function tagLabel(tag: string): string {
             <ul class="m-0 max-h-40 list-none overflow-y-auto p-0 text-sm">
               <li v-for="printing in card.printings" :key="printing.scryfall_id" class="py-0.5">
                 {{ printing.set_name }} <span class="text-muted">({{ printing.set_code.toUpperCase() }} {{ printing.collector_number }})</span>
+                <span v-if="printing.lang !== 'en'" class="text-muted"> · {{ printing.lang.toUpperCase() }}<template v-if="printing.printed_name">: {{ printing.printed_name }}</template></span>
               </li>
             </ul>
           </div>

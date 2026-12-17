@@ -11,7 +11,7 @@ from recognition.embedding import Embedder
 from recognition.sheet import find_sheet
 from services.deck_rules import is_basic_type_line
 
-NEIGHBOURS = 200
+NEIGHBOURS = 400
 EDGE_SEARCH_WIDTH = 960
 CARDS = 3
 

@@ -18,7 +18,7 @@ class CardsApiTest(DatabaseTestCase):
     def setUp(self):
         super().setUp()
         with tempfile.TemporaryDirectory() as directory:
-            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory))
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
         with SessionFactory.begin() as session:
             session.add_all([CardTag(oracle_id=SOL_RING, tag="ramp"), CardTag(oracle_id=LLANOWAR, tag="ramp"),
                              CardTag(oracle_id=LLANOWAR, tag="retired")])
@@ -40,6 +40,12 @@ class CardsApiTest(DatabaseTestCase):
             self.assertEqual(401, anonymous.get(f"/api/cards/{SOL_RING}").status_code)
             self.assertEqual(401, anonymous.get("/api/tags").status_code)
             self.assertEqual(401, anonymous.get("/api/admin/card-data").status_code)
+
+    def test_cards_are_found_by_their_german_name(self):
+        self.assertEqual(["Llanowar Elves"], self.names(q="elfen von"))
+        self.assertEqual(["Delver of Secrets // Insectile Aberration"], self.names(q="geheimnis"))
+        self.assertEqual([], self.names(q="ソル"))
+        self.assertEqual([], self.names(q="ge"))
 
     def test_name_search_puts_exact_and_prefix_matches_first(self):
         self.assertEqual(["Llanowar Elves"], self.names(q="elves"))
@@ -68,7 +74,8 @@ class CardsApiTest(DatabaseTestCase):
         self.assertEqual(["ramp"], detail["tags"])
         sol = self.client.get(f"/api/cards/{SOL_RING}").json()
         self.assertEqual(["c21", "lea"], [printing["set_code"] for printing in sol["printings"]])
-        self.assertEqual(1, len(detail["printings"]))
+        self.assertEqual([("en", None), ("de", "Elfen von Llanowar")],
+                         [(printing["lang"], printing["printed_name"]) for printing in detail["printings"]])
         self.assertEqual("{T}: Add {C}{C}.", sol["oracle_text"])
         self.assertEqual(404, self.client.get("/api/cards/not-a-uuid").status_code)
         self.assertEqual(404, self.client.get("/api/cards/00000000-0000-0000-0000-000000000000").status_code)

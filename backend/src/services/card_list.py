@@ -16,6 +16,10 @@ SCRYFALL_ID = ("scryfall id", "scryfall_id", "scryfallid")
 SET_CODE = ("set code", "set", "edition", "edition code", "set_code")
 COLLECTOR_NUMBER = ("collector number", "collector_number", "card number", "number")
 FOIL = ("foil", "finish", "printing")
+LANGUAGE = ("language", "lang", "sprache")
+LANGUAGE_CODES = {"english": "en", "german": "de", "deutsch": "de", "french": "fr", "italian": "it",
+                  "spanish": "es", "portuguese": "pt", "japanese": "ja", "korean": "ko", "russian": "ru",
+                  "chinese simplified": "zhs", "chinese traditional": "zht"}
 BYTE_ORDER_MARK = "\ufeff"
 FOIL_VALUES = {"foil", "etched", "true", "yes", "1", "ja"}
 
@@ -41,6 +45,7 @@ class ListLine:
     collector_number: str | None = None
     foil: bool = False
     board: str = "main"
+    lang: str = "en"
 
 
 @dataclass
@@ -98,7 +103,7 @@ def parse_csv(content: str) -> list[ListLine]:
     header, body = rows[0], rows[1:]
     columns = {key: _column(header, names) for key, names in (
         ("quantity", QUANTITY), ("name", NAME), ("scryfall_id", SCRYFALL_ID), ("set", SET_CODE),
-        ("number", COLLECTOR_NUMBER), ("foil", FOIL))}
+        ("number", COLLECTOR_NUMBER), ("foil", FOIL), ("lang", LANGUAGE))}
     if columns["name"] is None and columns["scryfall_id"] is None:
         raise ValueError("cardList.noNameColumn")
     lines = []
@@ -110,9 +115,15 @@ def parse_csv(content: str) -> list[ListLine]:
         lines.append(ListLine(
             name=name, quantity=_quantity(_cell(row, columns["quantity"])), scryfall_id=scryfall_id,
             set_code=_cell(row, columns["set"]).lower() or None, collector_number=_cell(row, columns["number"]) or None,
-            foil=_cell(row, columns["foil"]).lower() in FOIL_VALUES,
+            foil=_cell(row, columns["foil"]).lower() in FOIL_VALUES, lang=_language(_cell(row, columns["lang"])),
         ))
     return lines
+
+
+def _language(value: str) -> str:
+    """A language column's value as Scryfall's code: names as Moxfield and Deckbox write them, or codes; English when empty."""
+    value = value.strip().lower()
+    return LANGUAGE_CODES.get(value, value) or "en"
 
 
 def parse_text(content: str) -> list[ListLine]:
@@ -165,8 +176,9 @@ class CardMatcher:
     """
     Finds the cards of list lines: by Scryfall id, else by set and collector number, else by name,
     where the front face of a double-faced card counts as its name too, unless another card has it
-    as its full name. Names compare without case. Printings are looked up in one query per kind of
-    key for the whole list.
+    as its full name, and a printed name in another language (a German name) counts last. Names
+    compare without case. Set and number pick the printing in the line's language, else the
+    English one. Printings are looked up in one query per kind of key for the whole list.
     """
 
     def __init__(self, session: Session):
@@ -179,9 +191,13 @@ class CardMatcher:
             self._names.setdefault(name.lower(), (oracle_id, name))
         for oracle_id, name in cards:
             self._names.setdefault(name.split(" // ")[0].lower(), (oracle_id, name))
+        for oracle_id, printed in session.execute(
+                select(Printing.oracle_id, Printing.printed_name).where(Printing.printed_name.is_not(None)).distinct()):
+            for variant in (printed, printed.split(" // ")[0]):
+                self._names.setdefault(variant.lower(), (oracle_id, self._card_names[oracle_id]))
 
-    def _printings(self, lines: list[ListLine]) -> tuple[dict[str, tuple[str, str]], dict[tuple[str, str], tuple[str, str]]]:
-        """The printings the lines name, as (printing id, card id), by Scryfall id and by set and number."""
+    def _printings(self, lines: list[ListLine]) -> tuple[dict[str, tuple[str, str]], dict[tuple[str, str, str], tuple[str, str]]]:
+        """The printings the lines name, as (printing id, card id), by Scryfall id and by set, number and language."""
         ids = {parsed for line in lines if (parsed := as_uuid(line.scryfall_id))}
         numbers = {(line.set_code, line.collector_number) for line in lines if line.set_code and line.collector_number}
         by_id, by_number = {}, {}
@@ -190,10 +206,11 @@ class CardMatcher:
                     select(Printing.scryfall_id, Printing.oracle_id).where(Printing.scryfall_id.in_(ids))):
                 by_id[scryfall_id] = (scryfall_id, oracle_id)
         if numbers:
-            for scryfall_id, oracle_id, set_code, number in self._session.execute(
-                    select(Printing.scryfall_id, Printing.oracle_id, Printing.set_code, Printing.collector_number)
+            for scryfall_id, oracle_id, set_code, number, lang in self._session.execute(
+                    select(Printing.scryfall_id, Printing.oracle_id, Printing.set_code, Printing.collector_number,
+                           Printing.lang)
                     .where(tuple_(Printing.set_code, Printing.collector_number).in_(numbers))):
-                by_number.setdefault((set_code, number), (scryfall_id, oracle_id))
+                by_number.setdefault((set_code, number, lang), (scryfall_id, oracle_id))
         return by_id, by_number
 
     def match(self, lines: list[ListLine]) -> ParsedList:
@@ -202,7 +219,9 @@ class CardMatcher:
         by_id, by_number = self._printings(lines)
         merged: dict[tuple, MatchedLine] = {}
         for line in lines:
-            printing = by_id.get(as_uuid(line.scryfall_id) or "") or by_number.get((line.set_code, line.collector_number))
+            printing = (by_id.get(as_uuid(line.scryfall_id) or "")
+                        or by_number.get((line.set_code, line.collector_number, line.lang))
+                        or by_number.get((line.set_code, line.collector_number, "en")))
             if printing is not None:
                 found = (printing[1], self._card_names[printing[1]])
             else:
