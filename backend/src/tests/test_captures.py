@@ -13,7 +13,7 @@ import main
 from db.captures import ScanCapture
 from db.collection import CollectionEntry
 from db.engine import SessionFactory
-from db.users import AppUser
+from db.users import AppUser, Role
 from services.capture_export import cell, file_name
 from services.card_data import sync_cards
 from services.rescan import RescanProgress, rescan_user
@@ -264,3 +264,20 @@ class RescanTest(CaptureCase):
                 break
             time.sleep(0.05)
         self.assertEqual((1, 1, None), (status["done"], status["total"], status["error"]))
+
+
+class AdminRescanTest(CaptureCase):
+    def test_an_admin_rescans_everyones_scans_and_users_decide_on_their_own(self):
+        self.scan()
+        make_user("root", role=Role.ADMIN)
+        admin = signed_in("root")
+        self.assertEqual(403, self.alice.post("/api/admin/captures/rescan").status_code)
+        self.assertEqual(202, admin.post("/api/admin/captures/rescan").status_code)
+        for _ in range(100):
+            status = admin.get("/api/admin/captures/rescan").json()
+            if not status["running"]:
+                break
+            time.sleep(0.05)
+        admin.close()
+        self.assertEqual((1, 1, None), (status["done"], status["total"], status["error"]))
+        self.assertEqual(["same"], [capture.rescan_state for capture in self.captures()])

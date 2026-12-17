@@ -20,7 +20,7 @@ from services.collection import CollectionRejected
 from services.decks import DeckRejected
 from services.ids import as_uuid
 from services.rescan import DIFFERS, RescanProgress, Rescans, accuracy, apply_rescan, ignore_rescan, rescan_user
-from web.auth import CurrentUser, DatabaseSession
+from web.auth import AdminUser, CurrentUser, DatabaseSession
 from web.cards import CardSummary
 from web.recognition import name_check
 from web.settings import settings
@@ -207,7 +207,13 @@ def rescan_status(user: CurrentUser, session: DatabaseSession) -> RescanStatus:
 
 @router.post("/captures/rescan", status_code=202)
 def start_rescan(request: Request, user: CurrentUser) -> None:
-    """Recognises all of the user's kept scans again in the background (see `rescan_user`); 409 while one runs."""
+    """
+    Recognises all of the user's kept scans again in the background (see `rescan_user`); 409 while
+    one runs, the user's own or an admin's over all users, which covers the user's scans too.
+    """
+    everyone = RESCANS.progress.get(None)
+    if everyone is not None and everyone.running:
+        raise HTTPException(status_code=409, detail="capture.rescanRunning")
     embedder = request.app.state.embedder
     names = name_check(request.app.state)
     started = RESCANS.start(user.id, lambda progress: rescan_user(
@@ -260,3 +266,34 @@ def apply_certain(user: CurrentUser, session: DatabaseSession) -> AppliedCount:
         except (CaptureRejected, CollectionRejected, DeckRejected):
             continue
     return AppliedCount(applied=applied)
+
+
+class AllRescanStatus(BaseModel):
+    running: bool
+    done: int
+    total: int
+    finished_at: datetime | None
+    error: str | None
+
+
+@router.get("/admin/captures/rescan")
+def all_rescan_status(_: AdminUser) -> AllRescanStatus:
+    """How the admin's rescan of all users' scans stands."""
+    progress = RESCANS.progress.get(None) or RescanProgress()
+    return AllRescanStatus(running=progress.running, done=progress.done, total=progress.total,
+                           finished_at=progress.finished_at, error=progress.error)
+
+
+@router.post("/admin/captures/rescan", status_code=202)
+def start_all_rescan(request: Request, _: AdminUser) -> None:
+    """
+    Recognises the kept scans of all users again in the background; each user then sees the
+    differences on their own Scans page and decides there, since only they rebook their collection.
+    409 while it runs.
+    """
+    embedder = request.app.state.embedder
+    names = name_check(request.app.state)
+    started = RESCANS.start(None, lambda progress: rescan_user(
+        SessionFactory, settings.captures_dir, embedder, names, None, settings.recognition_min_margin, progress))
+    if not started:
+        raise HTTPException(status_code=409, detail="capture.rescanRunning")

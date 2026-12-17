@@ -45,14 +45,15 @@ class RescanProgress:
 @dataclass
 class Rescans:
     """
-    The rescans of this backend process, at most one per user at a time, each in a thread of its
-    own. Progress lives in memory; the results are stored on the captures themselves.
+    The rescans of this backend process, at most one per user at a time (key None: an admin's
+    rescan of all users), each in a thread of its own. Progress lives in memory; the results are
+    stored on the captures themselves.
     """
 
-    progress: dict[int, RescanProgress] = field(default_factory=dict)
+    progress: dict[int | None, RescanProgress] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def start(self, user_id: int, work: Callable[[RescanProgress], None]) -> bool:
+    def start(self, user_id: int | None, work: Callable[[RescanProgress], None]) -> bool:
         """Starts the user's rescan unless one is running; returns whether it started."""
         with self.lock:
             current = self.progress.get(user_id)
@@ -76,17 +77,17 @@ class Rescans:
 
 
 def rescan_user(session_factory: sessionmaker[Session], root: Path, embedder: Embedder, names: NameCheck | None,
-                user_id: int, min_margin: float, progress: RescanProgress) -> None:
+                user_id: int | None, min_margin: float, progress: RescanProgress) -> None:
     """
-    Recognises every labelled capture of the user again with the current recognition (image
+    Recognises every labelled capture of the user (of all users for None, an admin's rescan) again with the current recognition (image
     search, OCR, artwork) on its kept image, a batch at a time, and stores what it sees and whether
     that differs: from the booked card (and the printing, where one was booked), or, for a dismissed
     review, when the current recognition is now certain of a card. Captures already applied or
     ignored keep that state unless the new result differs from what was seen before.
     """
     with session_factory() as session:
-        ids = session.scalars(select(ScanCapture.id).where(ScanCapture.user_id == user_id,
-                                                           ScanCapture.outcome.in_(RESCANNED))
+        owner = ScanCapture.user_id == user_id if user_id is not None else True
+        ids = session.scalars(select(ScanCapture.id).where(owner, ScanCapture.outcome.in_(RESCANNED))
                               .order_by(ScanCapture.captured_at)).all()
     progress.total = len(ids)
     for start in range(0, len(ids), BATCH):
