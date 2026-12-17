@@ -20,11 +20,30 @@ export interface ScanSource {
 /** What a slot shows: nothing, something in motion, a card not decided yet, a counted card, or a card sent to review. */
 export type SlotStatus = 'empty' | 'moving' | 'seen' | 'counted' | 'review'
 
+/**
+ * What the recognition of a slot rests on: the candidates with their similarity (0 to 1), the
+ * margin between the first two, and what OCR read on the name line, how sure it was and how
+ * closely that matched the card decided for (each 0 to 1, null where it read or decided nothing).
+ */
+export interface SlotDetails {
+    candidates: { name: string, printed_name: string | null, set_code: string, similarity: number }[]
+    margin: number
+    read_name: string | null
+    read_confidence: number | null
+    name_similarity: number | null
+}
+
 /** One slot of the scan sheet in view (or the single card held up without a sheet). */
 export interface ScanSlot {
     corners: [number, number][] | null
     status: SlotStatus
     best: ScanCard | null
+    details: SlotDetails
+}
+
+/** A share from 0 to 1 as a whole percentage, e.g. `0.914` → `91 %`; a dash for none. */
+export function percent(value: number | null): string {
+    return value === null ? '–' : `${Math.round(value * 100)} %`
 }
 
 /** The scan's answer to one frame: the slots in view and what this frame added or sent to review. */

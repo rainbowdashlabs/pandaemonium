@@ -5,14 +5,16 @@ import {addToCollection, changeEntry, fetchLocations, type Location} from '../ap
 import LocationSelect from '../components/collection/LocationSelect.vue'
 import CheckStatus from '../components/checks/CheckStatus.vue'
 import CardFinder from '../components/scan/CardFinder.vue'
+import SlotDetails from '../components/scan/SlotDetails.vue'
 import {drawOverlay, type Outline, slotOutlines} from '../components/scan/overlay'
 import {placeOf, type Review, ReviewBoard} from '../components/scan/reviews'
 import {
-    beep, loadKeepPrinting, shownName, saveKeepPrinting, type ScanCard, type ScanMessage, scanSettings, type ScanSource, scanUrl,
+    beep, type FrameMessage, loadKeepPrinting, percent, shownName, saveKeepPrinting, type ScanCard, type ScanMessage, scanSettings,
+    type ScanSource, scanUrl,
     type SetupMessage,
 } from '../components/scan/scanSocket'
 import {type DeckSummary, fetchDecks, scanIntoDeck, undoDeckScan} from '../api/decks'
-import {dismissCapture, supersedeCapture} from '../api/captures'
+import {dismissCapture, moreCandidates, supersedeCapture} from '../api/captures'
 import {useCameraScan} from '../composables/cameraScan'
 import {usePhonePairing} from '../composables/phonePairing'
 import {phonePageUrl, targetMessage} from '../api/pairing'
@@ -51,6 +53,9 @@ const target = computed({
     },
 })
 const best = ref<ScanCard | null>(null)
+const lastFrame = ref<FrameMessage | null>(null)
+const exhausted = ref(new Set<string>())
+const loadingMore = ref<string | null>(null)
 const added = ref<Added[]>([])
 const reviews = ref<Review[]>([])
 let board = new ReviewBoard()
@@ -127,6 +132,7 @@ function handle(message: ScanMessage) {
         return
     }
     const onSheet = message.template !== null
+    lastFrame.value = message
     best.value = onSheet ? null : message.slots[0]?.best ?? null
     draw(slotOutlines(message.slots, onSheet), message.width, message.height, !onSheet)
     for (const card of message.added) {
@@ -200,6 +206,22 @@ async function choose(review: Review, card: ScanCard) {
 function dismiss(review: Review) {
     reviews.value = reviews.value.filter(other => other.id !== review.id)
     if (review.captureId) void dismissCapture(review.captureId).catch(() => undefined)
+}
+
+/** Loads the next most similar cards for a review the first suggestions did not fit; with none left the button goes. */
+async function loadMore(review: Review) {
+    if (!review.captureId) return
+    loadingMore.value = review.id
+    try {
+        const found = await moreCandidates(review.captureId, review.candidates.map(card => card.oracle_id))
+        if (!found.length) exhausted.value = new Set([...exhausted.value, review.id])
+        reviews.value = reviews.value.map(other => other.id === review.id
+            ? {...other, candidates: [...other.candidates, ...found]} : other)
+    } catch (failure) {
+        toast.add({title: errorMessage(failure), color: 'error'})
+    } finally {
+        loadingMore.value = null
+    }
 }
 
 /** Sets how the open socket books cards to the switches. */
@@ -312,7 +334,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="mode === 'setup'" class="flex flex-col gap-3">
+      <SlotDetails v-if="mode === 'scan' && (running || phoneConnected) && lastFrame" :slots="lastFrame.slots"
+                   :template="lastFrame.template" :width="lastFrame.width" :height="lastFrame.height"
+                   class="lg:col-start-1 lg:row-start-2"/>
+
+      <div v-if="mode === 'setup'" class="flex flex-col gap-3 lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <h2 class="eyebrow m-0">{{ t('scan.setupTitle') }}</h2>
         <p class="m-0 text-sm text-muted">{{ t('scan.setupIntro') }}</p>
         <p v-if="!running" class="m-0 text-sm">{{ t('scan.setupStart') }}</p>
@@ -324,7 +350,7 @@ onBeforeUnmount(() => {
         <UButton v-if="running && setup?.ready" icon="i-lucide-scan-line" :label="t('scan.setupDone')" class="self-start" @click="mode = 'scan'"/>
       </div>
 
-      <div v-else class="flex flex-col gap-4">
+      <div v-else class="flex flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <section class="flex flex-col gap-2">
           <h2 class="eyebrow m-0">{{ t('scan.findTitle') }}</h2>
           <CardFinder :choose-printing="keepPrinting" @pick="(card, printingId) => book(card, printingId, location, deck)"/>
@@ -339,7 +365,12 @@ onBeforeUnmount(() => {
                       :title="card.printed_name ? card.name : undefined" @click="choose(review, card)">
                 <img v-if="card.image_normal" :src="card.image_normal" alt="" loading="lazy" class="w-full rounded-sm"/>
                 <span class="line-clamp-2">{{ shownName(card) }}</span>
+                <span class="tabular-nums text-muted" :title="t('scan.similarityHint')">{{ percent(card.similarity) }}</span>
               </button>
+            </div>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <UButton v-if="review.captureId && !exhausted.has(review.id)" size="sm" color="neutral" variant="outline"
+                       icon="i-lucide-list-plus" :loading="loadingMore === review.id" :label="t('scan.more')" @click="loadMore(review)"/>
               <UButton size="sm" color="neutral" variant="ghost" :label="t('scan.none')" @click="dismiss(review)"/>
             </div>
           </UCard>

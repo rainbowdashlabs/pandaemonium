@@ -7,7 +7,8 @@ import cv2
 from sqlalchemy.orm import Session
 
 from db.captures import ScanCapture
-from recognition.results import Recognition
+from recognition.results import Candidate, Recognition
+from recognition.search import nearest_cards
 
 JPEG_QUALITY = 90
 COUNTED = "counted"
@@ -120,3 +121,19 @@ def used_bytes(root: Path, user_id: int) -> int:
     """The space the user's capture images take."""
     folder = root / str(user_id)
     return sum(path.stat().st_size for path in folder.rglob("*.jpg")) if folder.exists() else 0
+
+
+def more_candidates(session: Session, embedder, root: Path, user_id: int, capture_id: str, exclude: list[str],
+                    limit: int) -> list[Candidate]:
+    """
+    The next cards that look most like an open review's kept card image, leaving out the cards
+    already offered: the image is searched again, for `limit` cards beyond those in `exclude`. A
+    search walks a fixed number of printings, so far down the list fewer cards may come back.
+    """
+    capture = open_capture(session, user_id, capture_id)
+    image = cv2.imread(str(root / capture.path)) if capture.path else None
+    if image is None:
+        raise CaptureRejected("capture.noImage")
+    vector = embedder.embed([image])[0]
+    found, _ = nearest_cards(session, vector, embedder.name, cards=len(set(exclude)) + limit)
+    return [candidate for candidate in found if candidate.oracle_id not in exclude][:limit]

@@ -10,7 +10,8 @@ import type {ScanCard} from './scanSocket'
  * Finds a card the camera cannot read by its name (English or a printed name such as the German
  * one) and shows the hits as images. A pick is emitted as a scanned card; when the printing
  * matters (`choosePrinting`, or a basic land) its newest PRINTING_LIMIT printings are shown as
- * images to pick from first.
+ * images to pick from first. After a pick the search closes and the field is empty again for the
+ * next card.
  */
 const props = defineProps<{ choosePrinting: boolean }>()
 const emit = defineEmits<{ pick: [card: ScanCard, printingId: string | null] }>()
@@ -48,10 +49,21 @@ async function search(value: string) {
     }
 }
 
+/** Empties the field and closes the hits, cancelling a search still under way. */
+function reset() {
+    clearTimeout(debounce)
+    latest += 1
+    text.value = ''
+    hits.value = []
+    printings.value = []
+    chosen.value = null
+}
+
 async function pick(card: CardSummary) {
     error.value = ''
     if (!needsPrinting(props.choosePrinting, card.type_line)) {
         emit('pick', asScanned(card, null), null)
+        reset()
         return
     }
     try {
@@ -66,7 +78,7 @@ function pickPrinting(printing: Printing) {
     if (!chosen.value) return
     error.value = ''
     emit('pick', asScanned(chosen.value, printing), printing.scryfall_id)
-    chosen.value = null
+    reset()
 }
 
 onBeforeUnmount(() => clearTimeout(debounce))

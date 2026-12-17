@@ -281,3 +281,41 @@ class AdminRescanTest(CaptureCase):
         admin.close()
         self.assertEqual((1, 1, None), (status["done"], status["total"], status["error"]))
         self.assertEqual(["same"], [capture.rescan_state for capture in self.captures()])
+
+
+class MoreCandidatesTest(CaptureCase):
+    def review(self) -> dict:
+        with mock.patch.object(settings, "recognition_min_margin", 2.0):
+            return [review for message in self.scan() for review in message["reviews"]][0]
+
+    def test_further_cards_leave_out_those_offered(self):
+        review = self.review()
+        offered = [card["oracle_id"] for card in review["candidates"]]
+        more = self.alice.post(f"/api/captures/{review['capture_id']}/candidates", json={"exclude": offered[:1], "limit": 2})
+        self.assertEqual(200, more.status_code, more.text)
+        found = [card["oracle_id"] for card in more.json()]
+        self.assertTrue(found)
+        self.assertNotIn(offered[0], found)
+        self.assertEqual({"oracle_id", "name", "similarity", "printing_id", "set_code", "image_normal", "basic_land",
+                          "printed_name"}, set(more.json()[0]))
+        similarities = [card["similarity"] for card in more.json()]
+        self.assertEqual(sorted(similarities, reverse=True), similarities)
+
+    def test_only_open_own_reviews(self):
+        review = self.review()
+        self.alice.post(f"/api/captures/{review['capture_id']}/dismiss")
+        answered = self.alice.post(f"/api/captures/{review['capture_id']}/candidates", json={})
+        self.assertEqual((409, "capture.answered"), (answered.status_code, answered.json()["detail"]))
+        self.assertEqual(404, self.alice.post("/api/captures/00000000-0000-0000-0000-000000000000/candidates",
+                                              json={}).status_code)
+        self.assertEqual(422, self.alice.post(f"/api/captures/{review['capture_id']}/candidates", json={"limit": 50}).status_code)
+        bob = signed_in("bob")
+        self.assertEqual(404, bob.post(f"/api/captures/{review['capture_id']}/candidates", json={}).status_code)
+        bob.close()
+
+    def test_a_review_without_its_image_has_no_further_cards(self):
+        review = self.review()
+        for capture in self.captures():
+            (settings.captures_dir / capture.path).unlink()
+        missing = self.alice.post(f"/api/captures/{review['capture_id']}/candidates", json={})
+        self.assertEqual((409, "capture.noImage"), (missing.status_code, missing.json()["detail"]))

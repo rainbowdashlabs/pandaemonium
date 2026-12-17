@@ -67,11 +67,27 @@ def _allowed_user_id(websocket: WebSocket, location_id: int | None, deck_id: int
     return user_id
 
 
-def _candidate(candidate: Candidate) -> dict:
+def candidate_view(candidate: Candidate) -> dict:
+    """A candidate as the scan page shows it."""
     return {"oracle_id": candidate.oracle_id, "name": candidate.name, "similarity": round(candidate.similarity, 4),
             "printing_id": candidate.printing_id, "set_code": candidate.set_code,
             "image_normal": candidate.image_normal, "basic_land": candidate.basic_land,
             "printed_name": candidate.printed_name}
+
+
+def details(recognition: Recognition) -> dict:
+    """
+    What the recognition of a slot rests on, for the scan page to show: the candidates with their
+    similarity, the margin between the first two, and what OCR read on the name line with how sure
+    it was and how closely that matched the card it decided for.
+    """
+    return {"candidates": [{"name": candidate.name, "printed_name": candidate.printed_name,
+                            "set_code": candidate.set_code, "similarity": round(candidate.similarity, 4)}
+                           for candidate in recognition.candidates],
+            "margin": round(recognition.margin, 4),
+            "read_name": recognition.read_name,
+            "read_confidence": round(recognition.read_confidence, 4) if recognition.read_confidence is not None else None,
+            "name_similarity": round(recognition.name_similarity, 4) if recognition.name_similarity is not None else None}
 
 
 @dataclass
@@ -137,7 +153,7 @@ def _book(session, user_id: int, location_id: int | None, deck_id: int | None, b
         entry, source = scanned.entry, scanned.source
     printing = session.get(Printing, entry.printing_id) if entry.printing_id else None
     return {"entry_id": entry.id, "quantity": entry.quantity, "set_code": printing.set_code if printing else None,
-            "printing_id": entry.printing_id, "card": _candidate(best), "foil": entry.foil,
+            "printing_id": entry.printing_id, "card": candidate_view(best), "foil": entry.foil,
             "source": {"location_id": source.location_id, "printing_id": source.printing_id, "foil": source.foil}
             if source else None}
 
@@ -240,14 +256,15 @@ def _scan_in_transaction(user_id: int, location_id: int | None, deck_id: int | N
                 capture = _keep(session, user_id, seen, OPEN, embedder.name, template, decision.slot, written, deck_id=deck_id)
                 reviews.append({"slot": decision.slot, "review_id": capture.id if capture else str(uuid.uuid4()),
                                 "capture_id": capture.id if capture else None,
-                                "candidates": [_candidate(candidate) for candidate in decision.candidates]})
+                                "candidates": [candidate_view(candidate) for candidate in decision.candidates]})
         return {
             "type": "frame",
             "width": frame.shape[1],
             "height": frame.shape[0],
             "template": template,
             "slots": [{"corners": view.recognition.corners, "status": view.status.value,
-                       "best": _candidate(view.recognition.candidates[0]) if view.recognition.candidates else None}
+                       "best": candidate_view(view.recognition.candidates[0]) if view.recognition.candidates else None,
+                       "details": details(view.recognition)}
                       for view in views],
             "added": added,
             "reviews": reviews,

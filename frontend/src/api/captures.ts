@@ -1,5 +1,6 @@
 import type {CardSummary} from './cards'
 import {request} from './client'
+import type {ScanCard} from '../components/scan/scanSocket'
 import {searchParams} from './cards'
 
 /** How a kept scan ended: counted, picked or turned down in the review list, still open, or replaced by a newer suggestion. */
@@ -67,6 +68,9 @@ export const deleteCapturesBefore = (before: string) =>
 export const dismissCapture = (id: string) => request<void>('POST', `/captures/${encodeURIComponent(id)}/dismiss`)
 
 /** Marks an open review as replaced by a newer suggestion for the same card. */
+/** The next most similar cards for an open review, leaving out those already offered. */
+export const moreCandidates = (id: string, exclude: string[], limit = 6) =>
+    request<ScanCard[]>('POST', `/captures/${encodeURIComponent(id)}/candidates`, {exclude, limit})
 export const supersedeCapture = (id: string) => request<void>('POST', `/captures/${encodeURIComponent(id)}/supersede`)
 
 /** A number of bytes the way people read sizes, such as "12,4 MB". */
