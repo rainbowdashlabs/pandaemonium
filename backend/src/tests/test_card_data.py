@@ -29,22 +29,21 @@ class CardImportTest(DatabaseTestCase):
 
     def test_sync_imports_playable_cards_and_paper_printings_of_known_cards(self):
         fake = FakeScryfall()
-        self.assertEqual({"cards": 3, "printings": 4}, self.import_all(fake))
+        self.assertEqual({"cards": 4, "printings": 5}, self.import_all(fake))
         self.assertTrue(all(request.headers["user-agent"] == "Pandaemonium/1.0" for request in fake.requests))
         cards = {card.oracle_id: card for card in self.session.scalars(select(Card))}
-        self.assertEqual({SOL_RING, LLANOWAR, DELVER}, set(cards))
-        self.assertNotIn(TOKEN, cards)
+        self.assertEqual({SOL_RING, LLANOWAR, DELVER, TOKEN}, set(cards))
         self.assertNotIn(PLAYTEST, cards)
         self.assertNotIn(ARENA_ONLY, cards)
         self.assertEqual("Sol Ring", cards[SOL_RING].name)
         self.assertEqual(1.0, cards[SOL_RING].mana_value)
         printings = self.session.scalars(select(Printing.set_code).order_by(Printing.set_code)).all()
-        self.assertEqual(["c21", "isd", "lea", "m19"], printings)
+        self.assertEqual(["c21", "isd", "lea", "m19", "t"], printings)
 
     def test_further_languages_import_their_printings_with_printed_names(self):
         with tempfile.TemporaryDirectory() as directory:
             result = sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
-        self.assertEqual({"cards": 3, "printings": 6}, result)
+        self.assertEqual({"cards": 4, "printings": 7}, result)
         rows = self.session.execute(select(Printing.scryfall_id, Printing.lang, Printing.printed_name)
                                     .where(Printing.lang != "en")).all()
         self.assertEqual({(GERMAN_ELVES, "de", "Elfen von Llanowar"),
@@ -56,7 +55,7 @@ class CardImportTest(DatabaseTestCase):
         with tempfile.TemporaryDirectory() as directory:
             sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
             fake = FakeScryfall()
-            self.assertEqual({"cards": 3, "printings": 4}, sync_cards(SessionFactory, fake.client(), Path(directory)))
+            self.assertEqual({"cards": 4, "printings": 5}, sync_cards(SessionFactory, fake.client(), Path(directory)))
         self.assertEqual({"en"}, set(self.session.scalars(select(Printing.lang))))
         self.assertTrue(any(request.url.path.startswith("/default") for request in fake.requests))
         self.assertFalse(any(request.url.path.startswith("/all") for request in fake.requests))
@@ -87,7 +86,7 @@ class CardImportTest(DatabaseTestCase):
         self.assertIsNone(self.session.get(Printing, GERMAN_DELVER).price_eur)
 
     def test_the_older_json_array_files_still_import(self):
-        self.assertEqual({"cards": 3, "printings": 4}, self.import_all(FakeScryfall(json_lines=False)))
+        self.assertEqual({"cards": 4, "printings": 5}, self.import_all(FakeScryfall(json_lines=False)))
 
     def test_faces_are_joined(self):
         self.import_all()
@@ -105,7 +104,7 @@ class CardImportTest(DatabaseTestCase):
             import_cards(session, changed + changed[:1])
         self.session.expire_all()
         self.assertEqual(7, self.session.get(Card, SOL_RING).edhrec_rank)
-        self.assertEqual({SOL_RING, LLANOWAR, DELVER, ARENA_ONLY}, set(self.session.scalars(select(Card.oracle_id))))
+        self.assertEqual({SOL_RING, LLANOWAR, DELVER, ARENA_ONLY, TOKEN}, set(self.session.scalars(select(Card.oracle_id))))
 
     def test_cards_missing_from_a_new_import_are_removed_with_their_printings(self):
         self.import_all()
@@ -124,8 +123,8 @@ class CardImportTest(DatabaseTestCase):
         with self.assertRaises(ImplausibleImport), SessionFactory.begin() as session:
             import_printings(session, printing_entries()[:1])
         self.session.expire_all()
-        self.assertEqual(3, len(self.session.scalars(select(Card)).all()))
-        self.assertEqual(4, len(self.session.scalars(select(Printing)).all()))
+        self.assertEqual(4, len(self.session.scalars(select(Card)).all()))
+        self.assertEqual(5, len(self.session.scalars(select(Printing)).all()))
 
     def test_printings_missing_from_a_new_import_are_removed(self):
         self.import_all()
@@ -133,7 +132,7 @@ class CardImportTest(DatabaseTestCase):
             import_printings(session, [entry for entry in printing_entries() if not entry["id"].startswith("2")],
                              min_share=0)
         self.session.expire_all()
-        self.assertEqual(["c21", "isd", "m19"],
+        self.assertEqual(["c21", "isd", "m19", "t"],
                          self.session.scalars(select(Printing.set_code).order_by(Printing.set_code)).all())
 
     def test_card_row_keeps_only_single_letter_mana(self):

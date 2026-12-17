@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from db.cards import Card, CardTag
 from services.scryfall import Scryfall, ScryfallError
+from services.card_import import TOKEN_LAYOUTS
 from services.tag_catalogue import CATALOGUE, TagDefinition
 
 logger = logging.getLogger(__name__)
@@ -27,10 +28,10 @@ def sync_tags(session_factory, scryfall: Scryfall) -> dict[str, int]:
     """
     Syncs every tag of the catalogue, each in its own transaction: a failing search keeps the old
     cards of its tag, the other tags are synced anyway, and the run fails at the end naming the
-    failed tags. Tags no longer in the catalogue are removed. Returns the number of cards per tag.
+    failed tags. Tokens get no tags: tags serve deck building, where tokens have no place. Tags no longer in the catalogue are removed. Returns the number of cards per tag.
     """
     with session_factory() as session:
-        known = set(session.scalars(select(Card.oracle_id)))
+        known = set(session.scalars(select(Card.oracle_id).where(Card.layout.not_in(TOKEN_LAYOUTS))))
     counts = {}
     failed = []
     for definition in CATALOGUE:

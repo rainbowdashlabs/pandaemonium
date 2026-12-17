@@ -7,6 +7,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from db.cards import Card, Printing
+from services.card_import import TOKEN_LAYOUTS
 from services.collection import MAX_QUANTITY
 from services.ids import as_uuid
 
@@ -176,7 +177,9 @@ class CardMatcher:
     """
     Finds the cards of list lines: by Scryfall id, else by set and collector number, else by name,
     where the front face of a double-faced card counts as its name too, unless another card has it
-    as its full name, and a printed name in another language (a German name) counts last. Names
+    as its full name, and a printed name in another language (a German name) counts last; a card
+    wins over a token of the same name. Token names repeat (several Soldier tokens), so a line naming
+    a token without set and number gets one of them. Names
     compare without case. Set and number pick the printing in the line's language, else the
     English one. Printings are looked up in one query per kind of key for the whole list.
     """
@@ -185,7 +188,8 @@ class CardMatcher:
         self._session = session
         self._names: dict[str, tuple[str, str]] = {}
         self._card_names: dict[str, str] = {}
-        cards = session.execute(select(Card.oracle_id, Card.name)).all()
+        cards = session.execute(select(Card.oracle_id, Card.name)
+                                .order_by(Card.layout.in_(TOKEN_LAYOUTS), Card.oracle_id)).all()
         for oracle_id, name in cards:
             self._card_names[oracle_id] = name
             self._names.setdefault(name.lower(), (oracle_id, name))

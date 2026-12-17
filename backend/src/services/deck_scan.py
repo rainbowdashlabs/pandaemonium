@@ -3,9 +3,10 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from db.cards import Printing
+from db.cards import Card, Printing
 from db.collection import CollectionEntry, Location
 from db.decks import Deck
+from services.card_import import TOKEN_LAYOUTS
 from services.collection import CollectionRejected, add_cards
 from services.decks import change_card, own_deck
 
@@ -28,6 +29,11 @@ class DeckScan:
 
     entry: CollectionEntry
     source: Source | None
+
+
+def _is_token(session: Session, oracle_id: str) -> bool:
+    card = session.get(Card, oracle_id)
+    return card is not None and card.layout in TOKEN_LAYOUTS
 
 
 def deck_location(session: Session, deck: Deck) -> Location:
@@ -75,13 +81,15 @@ def _stock_entry(session: Session, user_id: int, oracle_id: str, printing_id: st
 def scan_into_deck(session: Session, user_id: int, deck: Deck, oracle_id: str, printing_id: str | None,
                    from_stock: bool, foil: bool = False) -> DeckScan:
     """
-    Puts one copy of a scanned card into the deck's main board and its copy at the deck's location.
+    Puts one copy of a scanned card into the deck's main board and its copy at the deck's location;
+    a token (Treasure and the like) only goes to the location, since no deck plays it.
     The copy is foil when `foil` is set. With `from_stock` it is taken from the stock (any location
     that belongs to no deck, a copy in the same finish) when
     the stock holds one, keeping that copy's printing and finish; otherwise it is added anew.
     """
     location = deck_location(session, deck)
-    change_card(session, deck, oracle_id, "main", 1)
+    if not _is_token(session, oracle_id):
+        change_card(session, deck, oracle_id, "main", 1)
     source_entry = _stock_entry(session, user_id, oracle_id, printing_id, foil) if from_stock else None
     if source_entry is None:
         return DeckScan(add_cards(session, user_id, oracle_id, 1, location.id, printing_id, foil), None)
@@ -121,7 +129,8 @@ def undo_deck_scan(session: Session, user_id: int, deck_id: int, entry_id: int, 
         raise CollectionRejected("collection.notFound")
     if source is not None:
         source = _checked_source(session, user_id, entry.oracle_id, source)
-    change_card(session, deck, entry.oracle_id, "main", -1)
+    if not _is_token(session, entry.oracle_id):
+        change_card(session, deck, entry.oracle_id, "main", -1)
     oracle_id = entry.oracle_id
     if entry.quantity <= 1:
         session.delete(entry)
