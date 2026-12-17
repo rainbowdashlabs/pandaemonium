@@ -205,5 +205,10 @@ export function useCameraScan(video: Ref<HTMLVideoElement | null>, handlers: Cam
         stop()
     })
 
-    return {running, status, torchAvailable, torch, start, stop, reconnect, send, setTorch}
+    /** The camera's stream while it runs, for the live picture of a paired phone. */
+    function currentStream(): MediaStream | null {
+        return stream
+    }
+
+    return {running, status, torchAvailable, torch, start, stop, reconnect, send, setTorch, currentStream}
 }

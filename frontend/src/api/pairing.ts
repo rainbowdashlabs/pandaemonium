@@ -1,12 +1,18 @@
-import {request} from './client'
+import {ApiError, request} from './client'
 
 /** A started pairing: the token the phone needs, and until when a phone can still join. */
 export interface Pairing {
     token: string
     expires_at: string
+    ice_servers: RTCIceServer[]
 }
 
 export const createPairing = () => request<Pairing>('POST', '/scan/pairings')
+/** The user's pairing that is still going, or null. */
+export const currentPairing = () => request<Pairing>('GET', '/scan/pairings/current').catch((error: unknown) => {
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+})
 export const endPairing = (token: string) => request<void>('DELETE', `/scan/pairings/${encodeURIComponent(token)}`)
 
 /** The page the phone opens for a pairing, on this host. */

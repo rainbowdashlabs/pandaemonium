@@ -1,3 +1,5 @@
+import type {RtcSignal} from '../../composables/livePicture'
+
 /** A card as the scan reports it. */
 export interface ScanCard {
     oracle_id: string
@@ -156,7 +158,8 @@ export interface PhoneSlot {
 
 /** What the paired phone gets: its pairing, one answer per frame (cards added and sent to review as counts), or the end. */
 export type PhoneMessage =
-    | { type: 'paired', user: string }
+    | { type: 'paired', user: string, ice_servers: RTCIceServer[] }
+    | RtcSignal
     | { type: 'frame', width: number, height: number, template: string | null, slots: PhoneSlot[], added: number, reviews: number }
     | { type: 'error', detail: string }
     | { type: 'closed' }

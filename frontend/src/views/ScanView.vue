@@ -16,6 +16,7 @@ import {
 import {type DeckSummary, fetchDecks, scanIntoDeck, undoDeckScan} from '../api/decks'
 import {dismissCapture, moreCandidates, supersedeCapture} from '../api/captures'
 import {useCameraScan} from '../composables/cameraScan'
+import {LiveViewer, type RtcSignal} from '../composables/livePicture'
 import {usePhonePairing} from '../composables/phonePairing'
 import {phonePageUrl, targetMessage} from '../api/pairing'
 import {i18n, t} from '../i18n'
@@ -85,9 +86,56 @@ const phone = usePhonePairing({
         send(scanSettings(keepPrinting.value, fromStock.value, foil.value))
     },
     answered: message => handle(message as ScanMessage),
+    signalled: signal => void viewer?.handle(signal).catch(() => undefined),
     ended: () => toast.add({title: t('scan.pairingEnded'), color: 'warning'}),
 })
 const {pairing, phoneConnected} = phone
+const liveShown = ref(false)
+const liveFailed = ref(false)
+const LIVE_RETRIES = 3
+let viewer: LiveViewer | null = null
+let retries = 0
+
+/**
+ * Shows the paired phone's camera live in the camera field while it is connected; scanning goes on
+ * without it. A picture that breaks off is connected anew, up to LIVE_RETRIES times in a row; no
+ * picture at all shows that none is possible.
+ */
+function startLive(retry = false) {
+    stopLive()
+    if (!retry) retries = 0
+    if (!pairing.value) return
+    viewer = new LiveViewer(pairing.value.ice_servers, (signal: RtcSignal) => phone.send(JSON.stringify(signal)), stream => {
+        liveShown.value = true
+        liveFailed.value = false
+        retries = 0
+        if (video.value) {
+            video.value.srcObject = stream
+            void video.value.play().catch(() => undefined)
+        }
+    }, () => {
+        if (retries < LIVE_RETRIES) {
+            retries += 1
+            startLive(true)
+        } else {
+            liveFailed.value = true
+        }
+    })
+    void viewer.start().catch(() => { liveFailed.value = true })
+}
+
+function stopLive() {
+    viewer?.stop()
+    viewer = null
+    liveShown.value = false
+    liveFailed.value = false
+    if (video.value && !running.value) video.value.srcObject = null
+}
+
+watch(phoneConnected, connected => {
+    if (connected) startLive()
+    else stopLive()
+})
 const pairingQr = ref('')
 const pairingLink = computed(() => phone.pairing.value ? phonePageUrl(window.location, phone.pairing.value.token) : '')
 
@@ -98,12 +146,17 @@ async function pairPhone() {
     board = new ReviewBoard()
     try {
         await phone.pair()
-        const {default: QRCode} = await import('qrcode')
-        pairingQr.value = await QRCode.toString(pairingLink.value, {type: 'svg', margin: 1})
+        await drawPairingQr()
         audio ??= new AudioContext()
     } catch (failure) {
         toast.add({title: errorMessage(failure), color: 'error'})
     }
+}
+
+/** Draws the QR code of the pairing's phone page, so a phone that left can come back. */
+async function drawPairingQr() {
+    const {default: QRCode} = await import('qrcode')
+    pairingQr.value = await QRCode.toString(pairingLink.value, {type: 'svg', margin: 1})
 }
 
 /** Opens the camera and starts scanning; the camera needs HTTPS or localhost. */
@@ -259,6 +312,10 @@ function checkText(check: SetupMessage['checks'][number]): string {
 
 onMounted(async () => {
     try {
+        if (await phone.resume()) {
+            await drawPairingQr()
+            audio ??= new AudioContext()
+        }
         [locations.value, decks.value] = await Promise.all([fetchLocations(), fetchDecks()])
     } catch (failure) {
         toast.add({title: errorMessage(failure), color: 'error'})
@@ -318,7 +375,7 @@ onBeforeUnmount(() => {
         </div>
       </UCard>
       <div v-else class="relative self-start overflow-hidden rounded-md bg-black">
-        <video ref="video" class="block w-full object-contain" :class="{'aspect-video': !running}" muted playsinline/>
+        <video ref="video" class="block w-full object-contain" :class="{'aspect-video': !running && !liveShown}" muted playsinline/>
         <canvas ref="overlay" class="pointer-events-none absolute inset-0 h-full w-full"/>
         <div v-if="running && best" class="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-sm text-white">
           {{ shownName(best) }}
@@ -328,6 +385,9 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="phoneConnected" class="absolute left-2 top-2 rounded bg-black/70 px-2 py-1 text-sm text-white">
           {{ t('scan.phoneFilming') }}
+        </div>
+        <div v-if="phoneConnected && !liveShown" class="absolute inset-0 flex items-center justify-center p-6 text-center text-white/80">
+          {{ liveFailed ? t('scan.liveFailed') : t('scan.liveConnecting') }}
         </div>
         <div v-else-if="!running" class="absolute inset-0 flex items-center justify-center p-6 text-center text-white/80">
           {{ t('scan.idle') }}
