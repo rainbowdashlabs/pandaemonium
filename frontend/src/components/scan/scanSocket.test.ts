@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {guideRect, loadKeepPrinting, saveKeepPrinting, scanSettings, scanUrl} from './scanSocket'
+import {guideRect, loadKeepPrinting, phoneUrl, saveKeepPrinting, scanSettings, scanUrl} from './scanSocket'
 
 describe('scan socket helpers', () => {
     it('builds the socket address from the page', () => {
@@ -34,5 +34,11 @@ describe('keepPrinting', () => {
         const broken = {getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') }}
         expect(loadKeepPrinting(broken)).toBe(false)
         expect(() => saveKeepPrinting(true, broken)).not.toThrow()
+    })
+})
+
+describe('phoneUrl', () => {
+    it('carries the pairing token', () => {
+        expect(phoneUrl({protocol: 'https:', host: 'cards.example'}, 'a b')).toBe('wss://cards.example/api/scan/phone?pairing=a+b')
     })
 })

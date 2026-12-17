@@ -5,10 +5,10 @@ import {addToCollection, changeEntry, fetchLocations, type Location} from '../ap
 import LocationSelect from '../components/collection/LocationSelect.vue'
 import CheckStatus from '../components/checks/CheckStatus.vue'
 import CardFinder from '../components/scan/CardFinder.vue'
-import {containPlacement, type Outline, slotOutlines} from '../components/scan/overlay'
+import {drawOverlay, type Outline, slotOutlines} from '../components/scan/overlay'
 import {placeOf, type Review, ReviewBoard} from '../components/scan/reviews'
 import {
-    beep, guideRect, loadKeepPrinting, shownName, saveKeepPrinting, type ScanCard, type ScanMessage, scanSettings, type ScanSource, scanUrl,
+    beep, loadKeepPrinting, shownName, saveKeepPrinting, type ScanCard, type ScanMessage, scanSettings, type ScanSource, scanUrl,
     type SetupMessage,
 } from '../components/scan/scanSocket'
 import {type DeckSummary, fetchDecks, scanIntoDeck, undoDeckScan} from '../api/decks'
@@ -108,45 +108,8 @@ function handle(message: ScanMessage) {
     else if (sound.value && audio && message.reviews.length) beep(audio, 440, 0.2)
 }
 
-/** Draws the outlines over the video (the card, or a sheet's slots) with their labels, and the guide frame when scanning without a sheet. */
 function draw(outlines: Outline[], width: number, height: number, guideFrame: boolean) {
-    const canvas = overlay.value
-    const element = video.value
-    if (!canvas || !element) return
-    canvas.width = element.clientWidth
-    canvas.height = element.clientHeight
-    const context = canvas.getContext('2d')
-    if (!context) return
-    context.clearRect(0, 0, canvas.width, canvas.height)
-    const {x: left, y: top, scale} = containPlacement(canvas.width, canvas.height, width, height)
-    const at = (x: number, y: number): [number, number] => [left + x * scale, top + y * scale]
-    if (guideFrame) {
-        const guide = guideRect(width, height)
-        context.setLineDash([8, 8])
-        context.strokeStyle = 'rgba(255, 255, 255, 0.6)'
-        context.lineWidth = 2
-        context.strokeRect(...at(guide.x, guide.y), guide.width * scale, guide.height * scale)
-    }
-    context.setLineDash([])
-    context.lineWidth = 4
-    context.font = '600 13px sans-serif'
-    for (const {corners, color, label} of outlines) {
-        context.strokeStyle = color
-        context.beginPath()
-        corners.forEach(([x, y], index) => index === 0 ? context.moveTo(...at(x, y)) : context.lineTo(...at(x, y)))
-        context.closePath()
-        context.stroke()
-        if (label) drawLabel(context, label, color, at(...corners[0]))
-    }
-}
-
-/** A card name on a dark tag at the top left corner of its slot. */
-function drawLabel(context: CanvasRenderingContext2D, label: string, color: string, [x, y]: [number, number]) {
-    const width = context.measureText(label).width + 10
-    context.fillStyle = 'rgba(0, 0, 0, 0.7)'
-    context.fillRect(x, y, width, 20)
-    context.fillStyle = color
-    context.fillText(label, x + 5, y + 14)
+    if (overlay.value && video.value) drawOverlay(overlay.value, video.value, outlines, width, height, guideFrame)
 }
 
 function stop() {

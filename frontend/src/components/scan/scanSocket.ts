@@ -127,3 +127,23 @@ export function saveKeepPrinting(value: boolean, storage: Pick<Storage, 'setItem
 export function shownName(card: Pick<ScanCard, 'name' | 'printed_name'>): string {
     return card.printed_name ?? card.name
 }
+
+/** A slot as the phone sees it: where it is, what it shows, and the name of its card. */
+export interface PhoneSlot {
+    corners: [number, number][] | null
+    status: SlotStatus
+    name: string | null
+}
+
+/** What the paired phone gets: its pairing, one answer per frame (cards added and sent to review as counts), or the end. */
+export type PhoneMessage =
+    | { type: 'paired', user: string }
+    | { type: 'frame', width: number, height: number, template: string | null, slots: PhoneSlot[], added: number, reviews: number }
+    | { type: 'error', detail: string }
+    | { type: 'closed' }
+
+/** The address of the phone's scan socket for a pairing. */
+export function phoneUrl(location: Pick<Location, 'protocol' | 'host'>, token: string): string {
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+    return `${scheme}://${location.host}/api/scan/phone?${new URLSearchParams({pairing: token})}`
+}

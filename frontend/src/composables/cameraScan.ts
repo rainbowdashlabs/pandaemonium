@@ -22,7 +22,8 @@ interface TorchCapabilities extends MediaTrackCapabilities {
  * socket and sends one frame (scaled to MAX_WIDTH, JPEG) about every FRAME_INTERVAL_MS, always
  * waiting for the answer to the last one. `reconnect` swaps the socket while the camera keeps
  * running; the handlers of a replaced socket do nothing. The torch can be switched where the
- * camera offers one. Everything stops when the page goes away.
+ * camera offers one. While the camera runs the screen is kept on where the browser allows it.
+ * Everything stops when the page goes away.
  */
 export function useCameraScan(video: Ref<HTMLVideoElement | null>, handlers: CameraScanHandlers) {
     const running = ref(false)
@@ -35,7 +36,25 @@ export function useCameraScan(video: Ref<HTMLVideoElement | null>, handlers: Cam
     let lastSent = 0
     let nextFrame: ReturnType<typeof setTimeout> | undefined
     let disposed = false
+    let wakeLock: WakeLockSentinel | null = null
     const capture = document.createElement('canvas')
+
+    /** Keeps the screen on while the camera runs, where the browser allows it, so a phone lying over the cards does not lock. */
+    async function keepAwake() {
+        if (!running.value || document.visibilityState !== 'visible' || wakeLock) return
+        try {
+            wakeLock = await navigator.wakeLock?.request('screen') ?? null
+            wakeLock?.addEventListener('release', () => {
+                wakeLock = null
+            })
+        } catch {
+            wakeLock = null
+        }
+    }
+
+    function onVisibility() {
+        void keepAwake()
+    }
 
     /** Opens the camera, then the socket, and starts sending frames; the camera needs HTTPS or localhost. Returns whether it started. */
     async function start(): Promise<boolean> {
@@ -77,6 +96,7 @@ export function useCameraScan(video: Ref<HTMLVideoElement | null>, handlers: Cam
         torchAvailable.value = Boolean((track?.getCapabilities?.() as TorchCapabilities | undefined)?.torch)
         torch.value = false
         running.value = true
+        void keepAwake()
         reconnect()
         return true
     }
@@ -126,6 +146,8 @@ export function useCameraScan(video: Ref<HTMLVideoElement | null>, handlers: Cam
     }
 
     function releaseCamera() {
+        void wakeLock?.release().catch(() => undefined)
+        wakeLock = null
         stream?.getTracks().forEach(track => track.stop())
         stream = null
         torchAvailable.value = false
@@ -176,8 +198,10 @@ export function useCameraScan(video: Ref<HTMLVideoElement | null>, handlers: Cam
         status.value = 'idle'
     }
 
+    document.addEventListener('visibilitychange', onVisibility)
     onBeforeUnmount(() => {
         disposed = true
+        document.removeEventListener('visibilitychange', onVisibility)
         stop()
     })
 

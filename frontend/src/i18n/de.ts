@@ -75,6 +75,15 @@ export default {
             done: '{count} Karten sind in der Sammlung.',
         },
     },
+    phone: {
+        title: 'Handy als Kamera',
+        intro: 'Starte die Kamera und richte sie auf die Karten; der Rechner zeigt, was erkannt wird.',
+        pairedWith: 'Gekoppelt mit {user}. Der Rechner zeigt die erkannten Karten und die Prüfliste.',
+        ended: 'Die Kopplung ist beendet. Am Rechner kann ein neuer Code erstellt werden.',
+        refused: 'Verbindung getrennt. Kamera neu starten; klappt das nicht, am Rechner einen neuen Code erstellen.',
+        counts: 'Gezählt: {counted} · Prüfliste: {reviewed}',
+        reconnectHint: 'Nach einer Unterbrechung zählen die Karten, die gerade liegen, noch einmal; am Rechner lässt sich das rückgängig machen.',
+    },
     scan: {
         title: 'Scannen',
         intro: 'Halte eine Karte nach der anderen vor die Kamera. Jede sicher erkannte Karte kommt mit einem Ton in die Sammlung; eine Karte zählt erst wieder, wenn sie kurz aus dem Bild war. Unsichere Treffer landen zum Auswählen in der Liste.',
