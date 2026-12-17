@@ -87,6 +87,7 @@ export default {
         start: 'Kamera starten',
         stop: 'Beenden',
         sound: 'Ton an oder aus',
+        torch: 'Taschenlampe an oder aus',
         keepPrinting: 'Druck merken',
         keepPrintingHint: 'Aus: alle Drucke einer Karte landen in einer Zeile. Standardländer behalten immer ihren Druck.',
         idle: 'Die Kamera ist aus. Halte die Karte gut ausgeleuchtet in den gestrichelten Rahmen.',

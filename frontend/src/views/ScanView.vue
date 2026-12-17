@@ -12,11 +12,10 @@ import {
     type SetupMessage,
 } from '../components/scan/scanSocket'
 import {type DeckSummary, fetchDecks, scanIntoDeck, undoDeckScan} from '../api/decks'
+import {useCameraScan} from '../composables/cameraScan'
 import {i18n, t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
 
-const MAX_WIDTH = 1600
-const FRAME_INTERVAL_MS = 333
 const toast = useToast()
 
 interface Added {
@@ -46,8 +45,6 @@ const target = computed({
         deck.value = value === 'collection' ? null : Number(value)
     },
 })
-const running = ref(false)
-const status = ref<'idle' | 'starting' | 'scanning' | 'unavailable' | 'denied' | 'closed'>('idle')
 const best = ref<ScanCard | null>(null)
 const added = ref<Added[]>([])
 const reviews = ref<Review[]>([])
@@ -57,130 +54,30 @@ const keepPrinting = ref(loadKeepPrinting())
 const mode = ref<'scan' | 'setup'>('scan')
 const setup = ref<SetupMessage | null>(null)
 
-let stream: MediaStream | null = null
-let socket: WebSocket | null = null
-let waiting = false
-let lastSent = 0
-let nextFrame: ReturnType<typeof setTimeout> | undefined
-let disposed = false
 let audio: AudioContext | null = null
-const capture = document.createElement('canvas')
 
 const addedCount = computed(() => added.value.filter(entry => !entry.undone).length)
 
-/** Opens the camera, then the socket, and starts sending frames; the camera needs HTTPS or localhost. */
-async function start() {
-    if (!navigator.mediaDevices?.getUserMedia) {
-        status.value = 'unavailable'
-        return
-    }
-    status.value = 'starting'
-    releaseCamera()
-    let opened: MediaStream
-    try {
-        opened = await navigator.mediaDevices.getUserMedia({
-            video: {facingMode: 'environment', width: {ideal: 1920}, height: {ideal: 1080}}, audio: false,
-        })
-    } catch {
-        status.value = 'denied'
-        return
-    }
-    if (disposed) {
-        opened.getTracks().forEach(track => track.stop())
-        return
-    }
-    stream = opened
-    try {
-        if (video.value) {
-            video.value.srcObject = stream
-            await video.value.play()
-        }
-    } catch {
-        releaseCamera()
-        status.value = 'unavailable'
-        return
-    }
-    if (disposed) {
-        releaseCamera()
-        return
-    }
-    audio ??= new AudioContext()
-    running.value = true
-    connect()
-}
+const camera = useCameraScan(video, {
+    url: () => scanUrl(window.location, {locationId: location.value, deckId: deck.value, mode: mode.value}),
+    opened: send => send(scanSettings(keepPrinting.value, fromStock.value)),
+    answered: message => handle(message as ScanMessage),
+})
+const running = camera.running
+const status = camera.status
 
-/**
- * Opens a socket for the current location and mode; the handlers of a socket replaced by a newer
- * one do nothing, so switching the location or the mode keeps the camera running.
- */
-function connect() {
-    closeSocket()
-    waiting = false
+/** Opens the camera and starts scanning; the camera needs HTTPS or localhost. */
+async function start() {
     setup.value = null
     board = new ReviewBoard()
-    const current = new WebSocket(scanUrl(window.location, {locationId: location.value, deckId: deck.value, mode: mode.value}))
-    current.binaryType = 'arraybuffer'
-    socket = current
-    current.onopen = () => {
-        if (socket !== current) return
-        sendSettings()
-        status.value = 'scanning'
-        scheduleFrame()
-    }
-    current.onmessage = event => {
-        if (socket !== current) return
-        waiting = false
-        handle(JSON.parse(event.data as string) as ScanMessage)
-        scheduleFrame()
-    }
-    current.onclose = () => {
-        if (socket !== current) return
-        socket = null
-        if (running.value) status.value = 'closed'
-        running.value = false
-        releaseCamera()
-    }
+    if (await camera.start()) audio ??= new AudioContext()
 }
 
-function closeSocket() {
-    const previous = socket
-    socket = null
-    previous?.close()
-}
-
-/** Sends the next frame once FRAME_INTERVAL_MS have passed since the last one, so about three frames a second go out. */
-function scheduleFrame() {
-    clearTimeout(nextFrame)
-    nextFrame = setTimeout(() => void sendFrame(), Math.max(0, lastSent + FRAME_INTERVAL_MS - performance.now()))
-}
-
-function releaseCamera() {
-    stream?.getTracks().forEach(track => track.stop())
-    stream = null
-    if (video.value) video.value.srcObject = null
-}
-
-/** Sends the current camera picture, scaled down to MAX_WIDTH, unless the answer to the last one is still out; larger frames give the slots of a scan sheet enough pixels. */
-async function sendFrame() {
-    const element = video.value
-    if (!running.value || waiting || !socket || socket.readyState !== WebSocket.OPEN) return
-    if (!element?.videoWidth) {
-        scheduleFrame()
-        return
-    }
-    const scale = Math.min(1, MAX_WIDTH / element.videoWidth)
-    capture.width = Math.round(element.videoWidth * scale)
-    capture.height = Math.round(element.videoHeight * scale)
-    capture.getContext('2d')?.drawImage(element, 0, 0, capture.width, capture.height)
-    const blob = await new Promise<Blob | null>(resolve => capture.toBlob(resolve, 'image/jpeg', 0.8))
-    if (!socket || socket.readyState !== WebSocket.OPEN) return
-    if (!blob) {
-        scheduleFrame()
-        return
-    }
-    waiting = true
-    lastSent = performance.now()
-    socket.send(await blob.arrayBuffer())
+/** Scans with a new socket for the current location, deck and mode, keeping the camera running. */
+function connect() {
+    setup.value = null
+    board = new ReviewBoard()
+    camera.reconnect()
 }
 
 function handle(message: ScanMessage) {
@@ -253,11 +150,7 @@ function drawLabel(context: CanvasRenderingContext2D, label: string, color: stri
 }
 
 function stop() {
-    running.value = false
-    clearTimeout(nextFrame)
-    closeSocket()
-    releaseCamera()
-    status.value = 'idle'
+    camera.stop()
     best.value = null
 }
 
@@ -307,9 +200,9 @@ function dismiss(review: Review) {
     reviews.value = reviews.value.filter(other => other.id !== review.id)
 }
 
-/** Sets how the open socket books cards to the switches, which may have changed while it was connecting. */
+/** Sets how the open socket books cards to the switches. */
 function sendSettings() {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(scanSettings(keepPrinting.value, fromStock.value))
+    camera.send(scanSettings(keepPrinting.value, fromStock.value))
 }
 
 watch(keepPrinting, value => {
@@ -346,8 +239,6 @@ onMounted(async () => {
     }
 })
 onBeforeUnmount(() => {
-    disposed = true
-    stop()
     void audio?.close()
 })
 </script>
@@ -373,6 +264,9 @@ onBeforeUnmount(() => {
         <UButton to="/scannen/vorlage" icon="i-lucide-printer" color="neutral" variant="outline" :label="t('templates.link')"/>
         <USwitch v-model="keepPrinting" :label="t('scan.keepPrinting')" :description="t('scan.keepPrintingHint')"/>
         <USwitch v-if="deck !== null" v-model="fromStock" :label="t('scan.fromStock')" :description="t('scan.fromStockHint')"/>
+        <UButton v-if="camera.torchAvailable.value" :icon="camera.torch.value ? 'i-lucide-flashlight' : 'i-lucide-flashlight-off'"
+                 color="neutral" variant="ghost" :aria-label="t('scan.torch')" :aria-pressed="camera.torch.value"
+                 @click="camera.setTorch(!camera.torch.value)"/>
         <UButton :icon="sound ? 'i-lucide-volume-2' : 'i-lucide-volume-x'" color="neutral" variant="ghost"
                  :aria-label="t('scan.sound')" :aria-pressed="sound" @click="sound = !sound"/>
       </div>
