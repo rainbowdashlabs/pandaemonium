@@ -11,7 +11,8 @@ LIFETIME = timedelta(days=30)
 TOUCH_INTERVAL = timedelta(hours=1)
 
 
-def _hash(token: str) -> str:
+def session_hash(token: str) -> str:
+    """The SHA-256 hash a session is stored under."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -23,7 +24,7 @@ def start_session(session: Session, user: AppUser) -> str:
     """Creates a session for the user and returns the token for the cookie; only its hash is stored."""
     token = secrets.token_urlsafe(32)
     now = _now()
-    session.add(UserSession(token_hash=_hash(token), user_id=user.id, created_at=now, last_seen_at=now,
+    session.add(UserSession(token_hash=session_hash(token), user_id=user.id, created_at=now, last_seen_at=now,
                             expires_at=now + LIFETIME))
     return token
 
@@ -36,7 +37,14 @@ def resolve_session(session: Session, token: str | None) -> AppUser | None:
     """
     if not token:
         return None
-    stored = session.get(UserSession, _hash(token))
+    return resolve_session_hash(session, session_hash(token))
+
+
+def resolve_session_hash(session: Session, token_hash: str | None) -> AppUser | None:
+    """`resolve_session` for a session known by its hash only."""
+    if not token_hash:
+        return None
+    stored = session.get(UserSession, token_hash)
     if stored is None:
         return None
     now = _now()
@@ -53,14 +61,14 @@ def resolve_session(session: Session, token: str | None) -> AppUser | None:
 def end_session(session: Session, token: str | None) -> None:
     """Deletes the session of this token, if any."""
     if token:
-        session.execute(delete(UserSession).where(UserSession.token_hash == _hash(token)))
+        session.execute(delete(UserSession).where(UserSession.token_hash == session_hash(token)))
 
 
 def end_all_sessions(session: Session, user_id: int, keep_token: str | None = None) -> None:
     """Deletes every session of the user, except the one of `keep_token`."""
     statement = delete(UserSession).where(UserSession.user_id == user_id)
     if keep_token:
-        statement = statement.where(UserSession.token_hash != _hash(keep_token))
+        statement = statement.where(UserSession.token_hash != session_hash(keep_token))
     session.execute(statement)
 
 

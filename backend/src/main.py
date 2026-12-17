@@ -26,7 +26,6 @@ from services.sessions import delete_expired
 from services.tag_sync import sync_tags
 from services.text_index import FastTextEmbedder, build_text_index
 from web.app import router
-from web.pairing import PAIRINGS
 from web.bootstrap import create_first_admin
 from web.csrf import RequireAppHeader
 from web.logformat import configure_logging
@@ -94,7 +93,6 @@ async def lifespan(application: FastAPI):
     application.state.job_runner = runner
     checker = asyncio.create_task(_run_due_jobs(runner))
     yield
-    PAIRINGS.end_all()
     checker.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await checker

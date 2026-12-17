@@ -1,18 +1,22 @@
 import asyncio
 import json
 import secrets
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
+from sqlalchemy import delete, select
 
 from db.engine import SessionFactory
+from db.pairings import StoredPairing
+from db.users import AppUser
 from recognition.scan import SheetScan
 from services.collection import CollectionRejected, own_location
 from services.decks import DeckRejected, own_deck
-from services.sessions import resolve_session
+from services.sessions import resolve_session_hash, session_hash
 from web.auth import COOKIE, CurrentUser
 from web.recognition import MAX_IMAGE_BYTES, name_check
 from web.scan import (POLICY_VIOLATION, TOO_BIG, Booking, apply_settings, query_id, scan_frame, signed_in_user_id,
@@ -77,7 +81,7 @@ class Pairing:
     watchers: set[Mailbox] = field(default_factory=set)
     peers: dict[str, Mailbox] = field(default_factory=dict)
     phone_inbox: Mailbox | None = None
-    session_token: str | None = None
+    session_hash: str | None = None
     phone_connected: bool = False
     phone_seen: bool = False
     phone_left_at: datetime | None = None
@@ -107,54 +111,118 @@ class Pairing:
 
 class Pairings:
     """
-    The pairings of this backend process, in memory. A pairing is good for PAIRING_MINUTES until
-    the phone first connects. From then on it lasts while the phone stays, whether a page watches
-    or not, so the page can be left and opened again. It ends when the phone page says goodbye
-    (closed), when the page unpairs, or once the phone has been gone PHONE_GRACE_HOURS without a
-    goodbye (a locked phone or a lost connection comes back within that). Meanwhile the token
-    stays the permission: whoever holds it can connect as the returning phone.
+    The pairings of this backend process: stored in `scan_pairing`, so they outlast a restart, and
+    held in memory with their live connections once used. A pairing is good for PAIRING_MINUTES
+    until the phone first connects. From then on it lasts while the phone stays, whether a page
+    watches or not, so the page can be left and opened again. It ends when the phone page says
+    goodbye (closed), when the page unpairs, or once the phone has been gone PHONE_GRACE_HOURS
+    without a goodbye (a locked phone, a lost connection or a restart comes back within that).
+    Meanwhile the token stays the permission: whoever holds it can connect as the returning phone.
+    A stored pairing that comes back after a restart counts its phone as gone since then.
     """
 
     def __init__(self):
         self._by_token: dict[str, Pairing] = {}
+        self._lock = threading.Lock()
 
     def create(self, user_id: int, username: str) -> Pairing:
-        """A new pairing for the user, with a random 128-bit token."""
+        """A new pairing for the user, with a random 128-bit token, stored at once."""
         self._drop_stale()
         pairing = Pairing(token=secrets.token_urlsafe(16), user_id=user_id, username=username,
                           expires_at=datetime.now(UTC) + timedelta(minutes=PAIRING_MINUTES))
-        self._by_token[pairing.token] = pairing
+        with SessionFactory.begin() as session:
+            session.add(StoredPairing(token=pairing.token, user_id=user_id, created_at=datetime.now(UTC),
+                                      expires_at=pairing.expires_at, phone_seen=False, keep_printing=False,
+                                      from_stock=True, foil=False))
+        with self._lock:
+            self._by_token[pairing.token] = pairing
         return pairing
 
     def find(self, token: str | None) -> Pairing | None:
-        """The pairing of the token while it is good, else None."""
+        """The pairing of the token while it is good, from memory or from storage, else None."""
         self._drop_stale()
-        return self._by_token.get(token or "")
+        if not token:
+            return None
+        with self._lock:
+            known = self._by_token.get(token)
+            if known is not None:
+                return known
+            with SessionFactory() as session:
+                stored = session.get(StoredPairing, token)
+                pairing = _restored(session, stored) if stored is not None else None
+                left_unrecorded = stored is not None and stored.phone_seen and stored.phone_left_at is None
+            if pairing is None or _stale(pairing, datetime.now(UTC)):
+                return None
+            if left_unrecorded:
+                self.save(pairing)
+            self._by_token[token] = pairing
+            return pairing
 
     def current(self, user_id: int) -> Pairing | None:
         """The user's newest pairing that is still good, if any."""
         self._drop_stale()
-        own = [pairing for pairing in self._by_token.values() if pairing.user_id == user_id]
-        return max(own, key=lambda pairing: pairing.expires_at, default=None)
+        with SessionFactory() as session:
+            tokens = session.scalars(select(StoredPairing.token).where(StoredPairing.user_id == user_id)
+                                     .order_by(StoredPairing.created_at.desc())).all()
+        return next((pairing for pairing in map(self.find, tokens) if pairing is not None), None)
 
-    def end_all(self) -> None:
-        """Ends every pairing; the server does this when it stops."""
-        for pairing in list(self._by_token.values()):
-            self.end(pairing)
+    def save(self, pairing: Pairing) -> None:
+        """Stores what may change of a pairing: its phone, target, booking settings and the watching page's session."""
+        with SessionFactory.begin() as session:
+            stored = session.get(StoredPairing, pairing.token)
+            if stored is None:
+                return
+            stored.phone_seen, stored.phone_left_at = pairing.phone_seen, pairing.phone_left_at
+            stored.location_id, stored.deck_id = pairing.location_id, pairing.deck_id
+            stored.keep_printing, stored.from_stock = pairing.booking.keep_printing, pairing.booking.from_stock
+            stored.foil, stored.session_hash = pairing.booking.foil, pairing.session_hash
+
+    def forget(self) -> None:
+        """Forgets the pairings held in memory, as a restart does; the stored ones load again when used."""
+        with self._lock:
+            self._by_token.clear()
 
     def end(self, pairing: Pairing) -> None:
-        """Closes the pairing and forgets it."""
+        """Closes the pairing and deletes it."""
         pairing.close()
-        self._by_token.pop(pairing.token, None)
+        with self._lock:
+            self._by_token.pop(pairing.token, None)
+        with SessionFactory.begin() as session:
+            session.execute(delete(StoredPairing).where(StoredPairing.token == pairing.token))
 
     def _drop_stale(self) -> None:
         now = datetime.now(UTC)
-        for token, pairing in list(self._by_token.items()):
-            unused = not pairing.phone_seen and now > pairing.expires_at
-            gone = (not pairing.phone_connected and pairing.phone_left_at is not None
-                    and now - pairing.phone_left_at > timedelta(hours=PHONE_GRACE_HOURS))
-            if pairing.closed or unused or gone:
-                self.end(pairing)
+        with self._lock:
+            stale = [pairing for pairing in self._by_token.values() if _stale(pairing, now)]
+        for pairing in stale:
+            self.end(pairing)
+        with SessionFactory.begin() as session:
+            session.execute(delete(StoredPairing).where(
+                (~StoredPairing.phone_seen & (StoredPairing.expires_at < now))
+                | (StoredPairing.phone_left_at < now - timedelta(hours=PHONE_GRACE_HOURS))))
+
+
+def _stale(pairing: Pairing, now: datetime) -> bool:
+    """Whether a pairing has ended: closed, its code unused past expiry, or its phone gone past the grace time."""
+    unused = not pairing.phone_seen and now > pairing.expires_at
+    gone = (not pairing.phone_connected and pairing.phone_left_at is not None
+            and now - pairing.phone_left_at > timedelta(hours=PHONE_GRACE_HOURS))
+    return pairing.closed or unused or gone
+
+
+def _restored(session, stored: StoredPairing) -> Pairing | None:
+    """
+    A stored pairing back in memory, without connections; a phone it had counts as gone since now,
+    if not before (the server stopped while it was connected), and `find` stores that time.
+    """
+    user = session.get(AppUser, stored.user_id)
+    if user is None:
+        return None
+    left_at = stored.phone_left_at or (datetime.now(UTC) if stored.phone_seen else None)
+    return Pairing(token=stored.token, user_id=stored.user_id, username=user.username, expires_at=stored.expires_at,
+                   location_id=stored.location_id, deck_id=stored.deck_id,
+                   booking=Booking(keep_printing=stored.keep_printing, from_stock=stored.from_stock, foil=stored.foil),
+                   session_hash=stored.session_hash, phone_seen=stored.phone_seen, phone_left_at=left_at)
 
 
 PAIRINGS = Pairings()
@@ -213,7 +281,7 @@ def _still_signed_in(pairing: Pairing) -> bool:
     requests would.
     """
     with SessionFactory.begin() as session:
-        user = resolve_session(session, pairing.session_token)
+        user = resolve_session_hash(session, pairing.session_hash)
         return user is not None and user.id == pairing.user_id
 
 
@@ -242,8 +310,12 @@ async def _apply_watch_message(pairing: Pairing, text: str | None, peer: str) ->
         if not await run_in_threadpool(_target_allowed, pairing.user_id, location_id, deck_id):
             return False
         pairing.location_id, pairing.deck_id = location_id, deck_id
+        await run_in_threadpool(PAIRINGS.save, pairing)
         return True
-    return apply_settings(text, pairing.booking)
+    if not apply_settings(text, pairing.booking):
+        return False
+    await run_in_threadpool(PAIRINGS.save, pairing)
+    return True
 
 
 RTC_KINDS = ("offer", "answer", "candidate", "bye")
@@ -299,17 +371,19 @@ async def watch_pairing(websocket: WebSocket) -> None:
     if not trusted_origin(websocket):
         await websocket.close(code=POLICY_VIOLATION)
         return
-    pairing = PAIRINGS.find(websocket.query_params.get("pairing"))
+    pairing = await run_in_threadpool(PAIRINGS.find, websocket.query_params.get("pairing"))
     user_id = await run_in_threadpool(signed_in_user_id, websocket)
     if pairing is None or user_id != pairing.user_id:
         await websocket.close(code=POLICY_VIOLATION)
         return
     await websocket.accept()
-    pairing.session_token = websocket.cookies.get(COOKIE)
+    cookie = websocket.cookies.get(COOKIE)
+    pairing.session_hash = session_hash(cookie) if cookie else None
     queue = Mailbox(WATCH_QUEUE)
     peer = secrets.token_urlsafe(9)
     pairing.watchers.add(queue)
     pairing.peers[peer] = queue
+    await run_in_threadpool(PAIRINGS.save, pairing)
     await websocket.send_json({"type": "phone", "connected": pairing.phone_connected})
     receiving = asyncio.create_task(websocket.receive())
     forwarding = asyncio.create_task(queue.get())
@@ -372,7 +446,7 @@ async def phone_scan(websocket: WebSocket) -> None:
     if not trusted_origin(websocket):
         await websocket.close(code=POLICY_VIOLATION)
         return
-    pairing = PAIRINGS.find(websocket.query_params.get("pairing"))
+    pairing = await run_in_threadpool(PAIRINGS.find, websocket.query_params.get("pairing"))
     if pairing is None or pairing.phone_connected or (not pairing.phone_seen and not pairing.watchers):
         await websocket.close(code=POLICY_VIOLATION)
         return
@@ -380,6 +454,7 @@ async def phone_scan(websocket: WebSocket) -> None:
     pairing.phone_connected = True
     pairing.phone_seen = True
     pairing.phone_left_at = None
+    await run_in_threadpool(PAIRINGS.save, pairing)
     pairing.publish({"type": "phone", "connected": True})
     await websocket.send_json({"type": "paired", "user": pairing.username, "ice_servers": settings.ice_servers})
     scan_state = SheetScan(settings.recognition_min_margin)
@@ -409,7 +484,7 @@ async def phone_scan(websocket: WebSocket) -> None:
                 except ValueError:
                     parsed = None
                 if parsed == LEAVE:
-                    PAIRINGS.end(pairing)
+                    await run_in_threadpool(PAIRINGS.end, pairing)
                     await websocket.close()
                     return
                 signal = rtc_message(parsed, len(text.encode()))
@@ -439,4 +514,5 @@ async def phone_scan(websocket: WebSocket) -> None:
         if not pairing.closed:
             pairing.phone_connected = False
             pairing.phone_left_at = datetime.now(UTC)
+            PAIRINGS.save(pairing)
             pairing.publish({"type": "phone", "connected": False})
