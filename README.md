@@ -83,6 +83,13 @@ board and to a location of the deck's own (made on first use, named after the de
 Fundus nehmen" (on by default) a copy already in the collection, outside every deck's location, is
 moved there instead of adding a new one; undo puts it back.
 
+A phone can film instead of the computer's camera: "Handy koppeln" on the scan page shows a QR code
+(valid 10 minutes) for `/handy/<token>`, which the phone opens without signing in. The phone only
+sends frames for that user and sees slot outlines and counts; the scan page shows the recognised
+cards, review list and undo, and sets where and how cards are booked. Each phone frame checks the
+page's session, and closing the page ends the pairing. Pairings live in the backend process, so run
+one Uvicorn worker (the image does). The scan page also works on a phone directly, behind HTTPS.
+
 To measure recognition on your own photos, put them into a folder, each named after the card it
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
 `docker compose exec app python -m cli evaluate-recognition <folder>`. It prints the hit rate and

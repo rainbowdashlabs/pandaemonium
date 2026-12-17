@@ -13,6 +13,8 @@ import {
 } from '../components/scan/scanSocket'
 import {type DeckSummary, fetchDecks, scanIntoDeck, undoDeckScan} from '../api/decks'
 import {useCameraScan} from '../composables/cameraScan'
+import {usePhonePairing} from '../composables/phonePairing'
+import {phonePageUrl, targetMessage} from '../api/pairing'
 import {i18n, t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
 
@@ -63,8 +65,38 @@ const camera = useCameraScan(video, {
     opened: send => send(scanSettings(keepPrinting.value, fromStock.value)),
     answered: message => handle(message as ScanMessage),
 })
-const running = camera.running
-const status = camera.status
+const {running, status, torchAvailable, torch} = camera
+
+function toggleTorch() {
+    void camera.setTorch(!torch.value)
+}
+
+const phone = usePhonePairing({
+    opened: send => {
+        send(targetMessage(location.value, deck.value))
+        send(scanSettings(keepPrinting.value, fromStock.value))
+    },
+    answered: message => handle(message as ScanMessage),
+    ended: () => toast.add({title: t('scan.pairingEnded'), color: 'warning'}),
+})
+const {pairing, phoneConnected} = phone
+const pairingQr = ref('')
+const pairingLink = computed(() => phone.pairing.value ? phonePageUrl(window.location, phone.pairing.value.token) : '')
+
+/** Pairs a phone in place of this page's camera: the page shows a QR code for the phone, then what the phone films. */
+async function pairPhone() {
+    stop()
+    mode.value = 'scan'
+    board = new ReviewBoard()
+    try {
+        await phone.pair()
+        const {default: QRCode} = await import('qrcode')
+        pairingQr.value = await QRCode.toString(pairingLink.value, {type: 'svg', margin: 1})
+        audio ??= new AudioContext()
+    } catch (failure) {
+        toast.add({title: errorMessage(failure), color: 'error'})
+    }
+}
 
 /** Opens the camera and starts scanning; the camera needs HTTPS or localhost. */
 async function start() {
@@ -166,6 +198,7 @@ function dismiss(review: Review) {
 /** Sets how the open socket books cards to the switches. */
 function sendSettings() {
     camera.send(scanSettings(keepPrinting.value, fromStock.value))
+    phone.send(scanSettings(keepPrinting.value, fromStock.value))
 }
 
 watch(keepPrinting, value => {
@@ -176,6 +209,7 @@ watch(fromStock, () => sendSettings())
 
 watch([location, deck, mode], () => {
     if (running.value) connect()
+    phone.send(targetMessage(location.value, deck.value))
 })
 
 /** The question above a review: which card it was, or which card lies on the sheet or in a numbered slot. */
@@ -220,16 +254,19 @@ onBeforeUnmount(() => {
         <UFormField v-if="deck === null" :label="t('scan.location')" class="w-52">
           <LocationSelect v-model="location" :locations="locations"/>
         </UFormField>
-        <UButton v-if="!running" icon="i-lucide-camera" :loading="status === 'starting'" :label="t('scan.start')" @click="start"/>
-        <UButton v-else icon="i-lucide-square" color="neutral" variant="outline" :label="t('scan.stop')" @click="stop"/>
-        <UButton :icon="mode === 'setup' ? 'i-lucide-scan-line' : 'i-lucide-settings-2'" color="neutral" variant="outline"
+        <UButton v-if="!running && !pairing" icon="i-lucide-camera" :loading="status === 'starting'" :label="t('scan.start')" @click="start"/>
+        <UButton v-if="!pairing" icon="i-lucide-smartphone" color="neutral" variant="outline" :label="t('scan.pairPhone')"
+                 @click="pairPhone"/>
+        <UButton v-else icon="i-lucide-unlink" color="neutral" variant="outline" :label="t('scan.unpairPhone')" @click="phone.unpair()"/>
+        <UButton v-if="running" icon="i-lucide-square" color="neutral" variant="outline" :label="t('scan.stop')" @click="stop"/>
+        <UButton v-if="!pairing" :icon="mode === 'setup' ? 'i-lucide-scan-line' : 'i-lucide-settings-2'" color="neutral" variant="outline"
                  :label="mode === 'setup' ? t('scan.toScan') : t('scan.toSetup')" @click="mode = mode === 'setup' ? 'scan' : 'setup'"/>
         <UButton to="/scannen/vorlage" icon="i-lucide-printer" color="neutral" variant="outline" :label="t('templates.link')"/>
         <USwitch v-model="keepPrinting" :label="t('scan.keepPrinting')" :description="t('scan.keepPrintingHint')"/>
         <USwitch v-if="deck !== null" v-model="fromStock" :label="t('scan.fromStock')" :description="t('scan.fromStockHint')"/>
-        <UButton v-if="camera.torchAvailable.value" :icon="camera.torch.value ? 'i-lucide-flashlight' : 'i-lucide-flashlight-off'"
-                 color="neutral" variant="ghost" :aria-label="t('scan.torch')" :aria-pressed="camera.torch.value"
-                 @click="camera.setTorch(!camera.torch.value)"/>
+        <UButton v-if="torchAvailable" :icon="torch ? 'i-lucide-flashlight' : 'i-lucide-flashlight-off'"
+                 color="neutral" variant="ghost" :aria-label="t('scan.torch')" :aria-pressed="torch"
+                 @click="toggleTorch"/>
         <UButton :icon="sound ? 'i-lucide-volume-2' : 'i-lucide-volume-x'" color="neutral" variant="ghost"
                  :aria-label="t('scan.sound')" :aria-pressed="sound" @click="sound = !sound"/>
       </div>
@@ -240,13 +277,26 @@ onBeforeUnmount(() => {
     <UAlert v-if="status === 'closed'" color="warning" variant="subtle" :title="t('scan.closed')"/>
 
     <div class="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <div class="relative self-start overflow-hidden rounded-md bg-black">
+      <UCard v-if="pairing && !phoneConnected" class="self-start">
+        <div class="flex flex-wrap items-center gap-4">
+          <div class="w-48 shrink-0 rounded bg-white p-1" role="img" :aria-label="t('scan.pairQr')" v-html="pairingQr"/>
+          <div class="flex min-w-0 flex-col gap-2">
+            <h2 class="eyebrow m-0">{{ t('scan.pairTitle') }}</h2>
+            <p class="m-0 text-sm text-muted">{{ t('scan.pairIntro') }}</p>
+            <a :href="pairingLink" class="break-all text-sm">{{ pairingLink }}</a>
+          </div>
+        </div>
+      </UCard>
+      <div v-else class="relative self-start overflow-hidden rounded-md bg-black">
         <video ref="video" class="block w-full object-contain" :class="{'aspect-video': !running}" muted playsinline/>
         <canvas ref="overlay" class="pointer-events-none absolute inset-0 h-full w-full"/>
         <div v-if="running && best" class="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-sm text-white">
           {{ shownName(best) }}
         </div>
-        <div v-if="!running" class="absolute inset-0 flex items-center justify-center p-6 text-center text-white/80">
+        <div v-if="phoneConnected" class="absolute left-2 top-2 rounded bg-black/70 px-2 py-1 text-sm text-white">
+          {{ t('scan.phoneFilming') }}
+        </div>
+        <div v-else-if="!running" class="absolute inset-0 flex items-center justify-center p-6 text-center text-white/80">
           {{ t('scan.idle') }}
         </div>
       </div>
