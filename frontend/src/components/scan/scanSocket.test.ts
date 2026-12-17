@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {guideRect, loadKeepPrinting, phoneUrl, saveKeepPrinting, scanSettings, scanUrl} from './scanSocket'
+import {guideRect, loadKeepPrinting, percent, phoneUrl, saveKeepPrinting, scanSettings, scanUrl} from './scanSocket'
 
 describe('scan socket helpers', () => {
     it('builds the socket address from the page', () => {
@@ -40,5 +40,12 @@ describe('keepPrinting', () => {
 describe('phoneUrl', () => {
     it('carries the pairing token', () => {
         expect(phoneUrl({protocol: 'https:', host: 'cards.example'}, 'a b')).toBe('wss://cards.example/api/scan/phone?pairing=a+b')
+    })
+})
+
+describe('percent', () => {
+    it('shows a share as a whole percentage, a dash for none', () => {
+        expect(percent(0.914)).toBe('91 %')
+        expect(percent(null)).toBe('–')
     })
 })

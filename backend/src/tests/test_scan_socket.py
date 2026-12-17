@@ -1,3 +1,4 @@
+import unittest
 import tempfile
 from unittest import mock
 from pathlib import Path
@@ -8,6 +9,8 @@ from sqlalchemy import delete, update
 from starlette.websockets import WebSocketDisconnect
 
 import main
+from web.scan import details
+from recognition.results import Recognition
 from db.engine import SessionFactory
 from db.cards import PrintingEmbedding
 from db.users import AppUser
@@ -120,6 +123,15 @@ class ScanSocketTest(DatabaseTestCase):
             socket.send_bytes(self.elves)
             best = socket.receive_json()["slots"][0]["best"]
         self.assertEqual(("Llanowar Elves", "Elfen von Llanowar"), (best["name"], best["printed_name"]))
+
+    def test_each_slot_carries_what_its_recognition_rests_on(self):
+        with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
+            socket.send_bytes(self.elves)
+            details = socket.receive_json()["slots"][0]["details"]
+        self.assertEqual("Llanowar Elves", details["candidates"][0]["name"])
+        self.assertEqual({"name", "printed_name", "set_code", "similarity"}, set(details["candidates"][0]))
+        self.assertGreaterEqual(details["margin"], 0)
+        self.assertEqual({"candidates", "margin", "read_name", "read_confidence", "name_similarity"}, set(details))
 
     def test_the_read_name_books_the_german_printing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -320,3 +332,13 @@ class ScanSocketTest(DatabaseTestCase):
         self.assertEqual(6, len(message["slots"]))
         self.assertEqual([{"code": "setup.sheet", "status": "bad", "params": {}}], missing["checks"])
         self.assertEqual(0, self.alice.get("/api/collection").json()["total_entries"])
+
+
+class DetailsTest(unittest.TestCase):
+    def test_details_carry_candidates_margin_and_the_read_name(self):
+        recognition = Recognition(corners=None, candidates=[], margin=0.123456, read_name="Llanowar Elves",
+                                  read_confidence=0.912345, name_similarity=1.0)
+        self.assertEqual({"candidates": [], "margin": 0.1235, "read_name": "Llanowar Elves", "read_confidence": 0.9123,
+                          "name_similarity": 1.0}, details(recognition))
+        self.assertEqual((None, None), tuple(details(Recognition(corners=None, candidates=[], margin=0.0))[key]
+                                             for key in ("read_confidence", "name_similarity")))

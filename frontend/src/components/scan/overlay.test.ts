@@ -2,6 +2,8 @@ import {describe, expect, it} from 'vitest'
 import {containPlacement, phoneOutlines, slotOutlines} from './overlay'
 import type {ScanCard, ScanSlot} from './scanSocket'
 
+const NO_DETAILS = {candidates: [], margin: 0, read_name: null, read_confidence: null, name_similarity: null}
+
 describe('containPlacement', () => {
     it('fills a box of the same shape', () => {
         expect(containPlacement(960, 540, 1600, 900)).toEqual({x: 0, y: 0, scale: 0.6})
@@ -21,10 +23,10 @@ const ELVES: ScanCard = {oracle_id: 'o', name: 'Llanowar Elves', similarity: 0.9
 
 describe('slotOutlines', () => {
     const slots: ScanSlot[] = [
-        {corners: CORNERS, status: 'counted', best: ELVES},
-        {corners: CORNERS, status: 'empty', best: null},
-        {corners: CORNERS, status: 'review', best: ELVES},
-        {corners: null, status: 'seen', best: ELVES},
+        {corners: CORNERS, status: 'counted', best: ELVES, details: NO_DETAILS},
+        {corners: CORNERS, status: 'empty', best: null, details: NO_DETAILS},
+        {corners: CORNERS, status: 'review', best: ELVES, details: NO_DETAILS},
+        {corners: null, status: 'seen', best: ELVES, details: NO_DETAILS},
     ]
 
     it('colours slots by status and labels occupied ones on a sheet', () => {
@@ -35,7 +37,7 @@ describe('slotOutlines', () => {
 
     it('labels a German printing with its printed name', () => {
         const german = {...ELVES, printed_name: 'Elfen von Llanowar'}
-        expect(slotOutlines([{corners: CORNERS, status: 'seen', best: german}], true)[0].label).toBe('Elfen von Llanowar')
+        expect(slotOutlines([{corners: CORNERS, status: 'seen', best: german, details: NO_DETAILS}], true)[0].label).toBe('Elfen von Llanowar')
     })
 
     it('does not label the card held up without a sheet', () => {

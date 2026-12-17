@@ -20,9 +20,9 @@ EDGE_SEARCH_WIDTH = 960
 CARDS = 3
 
 
-def nearest_cards(session: Session, vector: list[float], model: str) -> tuple[list[Candidate], float]:
+def nearest_cards(session: Session, vector: list[float], model: str, cards: int = CARDS) -> tuple[list[Candidate], float]:
     """
-    Up to CARDS cards whose printings look most like the vector, one entry per card with its most
+    Up to `cards` cards whose printings look most like the vector, one entry per card with its most
     similar printing, best first, and the margin of the best one. The search walks NEIGHBOURS
     printings, so a card with dozens of printings does not crowd out the others; if it still does,
     the margin is taken against the least similar printing seen, a lower bound of the true margin.
@@ -44,7 +44,7 @@ def nearest_cards(session: Session, vector: list[float], model: str) -> tuple[li
                                               printing_id=scryfall_id, set_code=set_code, collector_number=number,
                                               image_normal=image, type_line=type_line, printed_name=printed_name,
                                               lang=lang)
-            if len(candidates) == CARDS:
+            if len(candidates) == cards:
                 break
     found = list(candidates.values())
     if not found:

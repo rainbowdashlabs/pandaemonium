@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
@@ -14,8 +14,8 @@ from db.captures import ScanCapture
 from db.cards import Card, Printing
 from db.engine import SessionFactory
 from services.capture_export import write_export
-from services.captures import (PICKED, OUTCOMES, CaptureRejected, delete_captures, label_capture, own_capture, supersede_capture,
-                               used_bytes)
+from services.captures import (PICKED, OUTCOMES, CaptureRejected, delete_captures, label_capture, more_candidates,
+                               own_capture, supersede_capture, used_bytes)
 from services.collection import CollectionRejected
 from services.decks import DeckRejected
 from services.ids import as_uuid
@@ -23,6 +23,7 @@ from services.rescan import DIFFERS, RescanProgress, Rescans, accuracy, apply_re
 from web.auth import AdminUser, CurrentUser, DatabaseSession
 from web.cards import CardSummary
 from web.recognition import name_check
+from web.scan import candidate_view
 from web.settings import settings
 
 router = APIRouter(tags=["captures"])
@@ -297,3 +298,25 @@ def start_all_rescan(request: Request, _: AdminUser) -> None:
         SessionFactory, settings.captures_dir, embedder, names, None, settings.recognition_min_margin, progress))
     if not started:
         raise HTTPException(status_code=409, detail="capture.rescanRunning")
+
+
+class MoreCandidates(BaseModel):
+    """The cards already offered for a review, and how many more to find."""
+
+    exclude: Annotated[list[Annotated[str, Field(max_length=40)]], Field(max_length=60)] = []
+    limit: Annotated[int, Field(ge=1, le=12)] = 6
+
+
+@router.post("/captures/{capture_id}/candidates")
+def candidates(capture_id: str, more: MoreCandidates, request: Request, user: CurrentUser,
+               session: DatabaseSession) -> list[dict]:
+    """
+    The next most similar cards for an open review, beyond the ones already offered, so a card the
+    first suggestions missed can still be picked; refused once the review is answered.
+    """
+    try:
+        found = more_candidates(session, request.app.state.embedder, settings.captures_dir, user.id, capture_id,
+                                more.exclude, more.limit)
+    except CaptureRejected as rejected:
+        raise _rejected(rejected)
+    return [candidate_view(candidate) for candidate in found]
