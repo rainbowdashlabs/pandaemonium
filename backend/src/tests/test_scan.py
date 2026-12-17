@@ -1,6 +1,8 @@
 import unittest
 
-from recognition.scan import ScanEvent, ScanTracker
+import numpy as np
+
+from recognition.scan import ScanEvent, ScanTracker, SheetScan
 from recognition.search import Candidate, Recognition
 
 CORNERS = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
@@ -74,3 +76,74 @@ class ScanTrackerTest(unittest.TestCase):
         frames = [seen("a", margin=0.01)] * 3 + [seen(None)] * 2 + [seen("b", margin=0.01)] * 3
         self.assertEqual(["none", "none", "review", "none", "none", "none", "none", "review"],
                          self.events(tracker, frames))
+
+
+def empty_slot() -> Recognition:
+    return Recognition(corners=CORNERS, candidates=[], margin=0.0)
+
+
+class SheetScanTest(unittest.TestCase):
+    def test_cards_side_by_side_each_count_once(self):
+        scan = SheetScan(min_margin=0.05)
+        decisions = []
+        for _ in range(5):
+            views, found = scan.observe("grid", [seen("a"), seen("b"), empty_slot()])
+            decisions += [(decision.slot, decision.event.value) for decision in found]
+        self.assertEqual([(0, "accepted"), (1, "accepted")], decisions)
+        self.assertEqual(["counted", "counted", "empty"], [view.status.value for view in views])
+
+    def test_a_card_counts_again_after_its_slot_was_empty_once(self):
+        scan = SheetScan(min_margin=0.05)
+        frames = [[seen("a")]] * 3 + [[empty_slot()]] + [[seen("a")]] * 3
+        events = [[decision.event.value for decision in scan.observe("single", frame)[1]] for frame in frames]
+        self.assertEqual([[], [], ["accepted"], [], [], [], ["accepted"]], events)
+
+    def test_an_uncertain_card_shows_as_review(self):
+        scan = SheetScan(min_margin=0.05)
+        for _ in range(4):
+            views, _ = scan.observe("grid", [seen("a", margin=0.01), seen("b")])
+        self.assertEqual(["review", "counted"], [view.status.value for view in views])
+
+    def test_a_decided_card_is_settled_while_its_slot_looks_the_same(self):
+        scan = SheetScan(min_margin=0.05)
+        card, hand = np.full((22, 16), 120, np.float32), np.full((22, 16), 60, np.float32)
+        self.assertIsNone(scan.settled("grid", 0, card))
+        for _ in range(3):
+            scan.observe("grid", [seen("a"), empty_slot()], [card, None])
+        self.assertEqual("a", scan.settled("grid", 0, card + 3).candidates[0].oracle_id)
+        self.assertIsNone(scan.settled("grid", 0, hand))
+        self.assertIsNone(scan.settled("grid", 1, card))
+        self.assertIsNone(scan.settled("single", 0, card))
+        scan.observe("grid", [empty_slot(), empty_slot()], [None, None])
+        self.assertIsNone(scan.settled("grid", 0, card))
+
+    def test_a_card_swapped_behind_a_hand_counts(self):
+        scan = SheetScan(min_margin=0.05)
+        frames = [[seen("a")]] * 3 + [[seen("hand", margin=0.01)]] + [[seen("b")]] * 3
+        events = [[decision.event.value for decision in scan.observe("single", frame, [None])[1]] for frame in frames]
+        self.assertEqual([[], [], ["accepted"], [], [], [], ["accepted"]], events)
+
+    def test_a_sheet_lost_for_a_moment_keeps_its_counted_cards(self):
+        scan = SheetScan(min_margin=0.05)
+        for _ in range(3):
+            scan.observe("grid", [seen("a"), seen("b")])
+        self.assertTrue(scan.sheet_recent)
+        self.assertEqual(([], []), scan.observe(None, []))
+        decisions = [scan.observe("grid", [seen("a"), seen("b")])[1] for _ in range(4)]
+        self.assertEqual([[], [], [], []], decisions)
+
+    def test_a_sheet_long_gone_lets_free_scanning_take_over(self):
+        scan = SheetScan(min_margin=0.05)
+        scan.observe("grid", [seen("a")])
+        for _ in range(10):
+            scan.observe(None, [])
+        self.assertFalse(scan.sheet_recent)
+        events = [scan.observe(None, [seen("c")])[1] for _ in range(3)]
+        self.assertEqual(1, len(events[-1]))
+
+    def test_another_sheet_starts_afresh(self):
+        scan = SheetScan(min_margin=0.05)
+        for _ in range(3):
+            scan.observe("single", [seen("a")])
+        events = [scan.observe("grid", [seen("a"), empty_slot()])[1] for _ in range(3)]
+        self.assertEqual([0, 0, 1], [len(found) for found in events])

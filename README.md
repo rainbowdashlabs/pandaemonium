@@ -63,7 +63,8 @@ through (Traefik does by default).
 
 For steadier results, print a scan sheet (scan page → "Vorlage drucken", at 100 %): ArUco markers
 locate the sheet and its card slots exactly, and its white, grey and black patches balance the
-colours of every frame. The single sheet holds one card, the grid six (landscape). The scan page's
+colours of every frame. The single sheet holds one card, the grid six (landscape); on the grid
+each slot counts its own card, so six cards can be laid down, counted, and swapped for the next six. The scan page's
 setup mode checks distance, tilt, sharpness, light and glare on an empty sheet before scanning.
 Single sheets printed before the colour patches moved between the markers still work, but without
 colour balance; print a new one.

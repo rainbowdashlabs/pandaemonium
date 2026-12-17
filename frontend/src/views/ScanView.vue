@@ -4,7 +4,7 @@ import {ApiError} from '../api/client'
 import {addToCollection, changeEntry, fetchLocations, type Location} from '../api/collection'
 import LocationSelect from '../components/collection/LocationSelect.vue'
 import CheckStatus from '../components/checks/CheckStatus.vue'
-import {containPlacement} from '../components/scan/overlay'
+import {containPlacement, type Outline, slotOutlines} from '../components/scan/overlay'
 import {beep, guideRect, type ScanCard, type ScanMessage, scanUrl, type SetupMessage} from '../components/scan/scanSocket'
 import {i18n, t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
@@ -24,6 +24,7 @@ interface Review {
     id: string
     candidates: ScanCard[]
     locationId: number | null
+    place: 'free' | 'sheet' | number
 }
 
 const video = ref<HTMLVideoElement | null>(null)
@@ -170,23 +171,27 @@ function handle(message: ScanMessage) {
     }
     if (message.type === 'setup') {
         setup.value = message
-        draw(message.slots, message.width, message.height, false, message.ready ? '#22c55e' : '#f59e0b')
+        const color = message.ready ? '#22c55e' : '#f59e0b'
+        draw(message.slots.map(corners => ({corners, color, label: null})), message.width, message.height, false)
         return
     }
-    best.value = message.best
-    draw(message.corners ? [message.corners] : [], message.width, message.height, true, '#22c55e')
-    if (message.type === 'added') {
-        added.value.unshift({entryId: message.entry_id, quantity: message.quantity, card: message.card, undone: false})
-        for (const entry of added.value) if (entry.entryId === message.entry_id) entry.quantity = message.quantity
-        if (sound.value && audio) beep(audio)
-    } else if (message.type === 'review') {
-        reviews.value.unshift({id: message.review_id, candidates: message.candidates, locationId: location.value})
-        if (sound.value && audio) beep(audio, 440, 0.2)
+    const onSheet = message.template !== null
+    best.value = onSheet ? null : message.slots[0]?.best ?? null
+    draw(slotOutlines(message.slots, onSheet), message.width, message.height, !onSheet)
+    for (const card of message.added) {
+        added.value.unshift({entryId: card.entry_id, quantity: card.quantity, card: card.card, undone: false})
+        for (const entry of added.value) if (entry.entryId === card.entry_id) entry.quantity = card.quantity
     }
+    for (const review of message.reviews) {
+        reviews.value.unshift({id: review.review_id, candidates: review.candidates, locationId: location.value,
+            place: !onSheet ? 'free' : message.slots.length > 1 ? review.slot + 1 : 'sheet'})
+    }
+    if (sound.value && audio && message.added.length) beep(audio)
+    else if (sound.value && audio && message.reviews.length) beep(audio, 440, 0.2)
 }
 
-/** Draws the outlines over the video (the card, or a sheet's slots), and the guide frame when scanning without a sheet. */
-function draw(outlines: [number, number][][], width: number, height: number, guideFrame: boolean, color: string) {
+/** Draws the outlines over the video (the card, or a sheet's slots) with their labels, and the guide frame when scanning without a sheet. */
+function draw(outlines: Outline[], width: number, height: number, guideFrame: boolean) {
     const canvas = overlay.value
     const element = video.value
     if (!canvas || !element) return
@@ -205,14 +210,25 @@ function draw(outlines: [number, number][][], width: number, height: number, gui
         context.strokeRect(...at(guide.x, guide.y), guide.width * scale, guide.height * scale)
     }
     context.setLineDash([])
-    context.strokeStyle = color
     context.lineWidth = 4
-    for (const corners of outlines) {
+    context.font = '600 13px sans-serif'
+    for (const {corners, color, label} of outlines) {
+        context.strokeStyle = color
         context.beginPath()
         corners.forEach(([x, y], index) => index === 0 ? context.moveTo(...at(x, y)) : context.lineTo(...at(x, y)))
         context.closePath()
         context.stroke()
+        if (label) drawLabel(context, label, color, at(...corners[0]))
     }
+}
+
+/** A card name on a dark tag at the top left corner of its slot. */
+function drawLabel(context: CanvasRenderingContext2D, label: string, color: string, [x, y]: [number, number]) {
+    const width = context.measureText(label).width + 10
+    context.fillStyle = 'rgba(0, 0, 0, 0.7)'
+    context.fillRect(x, y, width, 20)
+    context.fillStyle = color
+    context.fillText(label, x + 5, y + 14)
 }
 
 function stop() {
@@ -252,6 +268,13 @@ function dismiss(review: Review) {
 watch([location, mode], () => {
     if (running.value) connect()
 })
+
+/** The question above a review: which card it was, or which card lies on the sheet or in a numbered slot. */
+function reviewHint(review: Review): string {
+    if (review.place === 'free') return t('scan.reviewHint')
+    if (review.place === 'sheet') return t('scan.reviewHintSheet')
+    return t('scan.reviewHintSlot', {slot: review.place})
+}
 
 /** The text of a setup check: what is fine, or what to change (a milder text for a warning where one exists); the sheet check has its own text for no sheet at all. */
 function checkText(check: SetupMessage['checks'][number]): string {
@@ -329,7 +352,7 @@ onBeforeUnmount(() => {
         <section v-if="reviews.length" class="flex flex-col gap-2">
           <h2 class="eyebrow m-0">{{ t('scan.reviewTitle', {count: reviews.length}) }}</h2>
           <UCard v-for="review in reviews" :key="review.id">
-            <p class="m-0 mb-2 text-sm text-muted">{{ t('scan.reviewHint') }}</p>
+            <p class="m-0 mb-2 text-sm text-muted">{{ reviewHint(review) }}</p>
             <div class="flex flex-wrap gap-2">
               <UButton v-for="card in review.candidates" :key="card.oracle_id" size="sm" color="neutral" variant="outline"
                        :label="card.name" @click="choose(review, card)"/>

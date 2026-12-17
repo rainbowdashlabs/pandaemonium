@@ -1,13 +1,16 @@
 import uuid
+from dataclasses import replace
 from urllib.parse import urlsplit
 
+import numpy as np
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
 from db.engine import SessionFactory
 from recognition.detection import decode_image
-from recognition.scan import ScanEvent, ScanTracker
-from recognition.search import Candidate, recognise
+from recognition.scan import ScanEvent, SheetScan, fingerprint
+from recognition.search import Candidate, Recognition, recognise_free, recognise_images
+from recognition.sheet import find_sheet
 from recognition.setup import assess
 from services.collection import CollectionRejected, add_cards, own_location
 from services.sessions import resolve_session
@@ -68,35 +71,84 @@ def _location(value: str | None) -> int | None:
     return int(value)
 
 
-def _scan_frame(user_id: int, location_id: int | None, data: bytes, embedder, tracker: ScanTracker) -> dict:
+def _recognise_slots(session, embedder, frame,
+                     scan: SheetScan) -> tuple[str | None, list[Recognition], list[np.ndarray | None]]:
     """
-    Recognises one frame, feeds the tracker and, for an accepted card, adds one copy of its most
-    similar printing to the collection. Returns the message for the scan page.
+    The recognition of every slot in view: on a scan sheet one per slot (empty slots without
+    candidates, settled slots from their last search, the rest searched in one batch); without a
+    sheet the single card held up, or nothing while a sheet seen moments ago is out of sight.
+    Returns the sheet's template name (None without a sheet) and the fingerprints of the slots
+    searched in this frame as well.
+    """
+    sheet = find_sheet(frame)
+    if sheet is None:
+        if scan.sheet_recent:
+            return None, [], []
+        return None, [recognise_free(session, embedder, frame)], [None]
+    name = sheet.template.name
+    recognitions: list[Recognition | None] = []
+    prints: list[np.ndarray | None] = []
+    searched = []
+    for index, slot in enumerate(sheet.slots):
+        if not slot.occupied:
+            recognitions.append(Recognition(corners=slot.corners, candidates=[], margin=0.0))
+            prints.append(None)
+            continue
+        print_ = fingerprint(slot.image)
+        settled = scan.settled(name, index, print_)
+        if settled is not None:
+            recognitions.append(replace(settled, corners=slot.corners))
+            prints.append(None)
+        else:
+            recognitions.append(None)
+            prints.append(print_)
+            searched.append((index, slot))
+    found = recognise_images(session, embedder, [(slot.image, slot.corners) for _, slot in searched])
+    for (index, _), recognition in zip(searched, found):
+        recognitions[index] = recognition
+    return name, recognitions, prints
+
+
+def _scan_frame(user_id: int, location_id: int | None, data: bytes, embedder, scan: SheetScan) -> dict:
+    """
+    Recognises one frame, feeds the per-slot trackers and, for each accepted card, adds one copy
+    of its most similar printing to the collection. Returns the message for the scan page.
     """
     frame = decode_image(data)
     if frame is None:
         return {"type": "error", "detail": "recognition.unreadable"}
+    try:
+        return _scan_recognised(user_id, location_id, frame, embedder, scan)
+    except CollectionRejected as rejected:
+        return {"type": "error", "detail": str(rejected)}
+
+
+def _scan_recognised(user_id: int, location_id: int | None, frame, embedder, scan: SheetScan) -> dict:
+    """The body of `_scan_frame` in one transaction: a rejected add rolls back every add of the frame."""
     with SessionFactory.begin() as session:
-        recognition = recognise(session, embedder, frame)
-        outcome = tracker.observe(recognition)
-        message = {
+        template, recognitions, prints = _recognise_slots(session, embedder, frame, scan)
+        views, decisions = scan.observe(template, recognitions, prints)
+        added, reviews = [], []
+        for decision in decisions:
+            if decision.event == ScanEvent.ACCEPTED:
+                best = decision.candidates[0]
+                entry = add_cards(session, user_id, best.oracle_id, 1, location_id, best.printing_id)
+                added.append({"slot": decision.slot, "entry_id": entry.id, "quantity": entry.quantity,
+                              "card": _candidate(best)})
+            else:
+                reviews.append({"slot": decision.slot, "review_id": str(uuid.uuid4()),
+                                "candidates": [_candidate(candidate) for candidate in decision.candidates]})
+        return {
             "type": "frame",
-            "corners": recognition.corners,
             "width": frame.shape[1],
             "height": frame.shape[0],
-            "best": _candidate(recognition.candidates[0]) if recognition.candidates else None,
+            "template": template,
+            "slots": [{"corners": view.recognition.corners, "status": view.status.value,
+                       "best": _candidate(view.recognition.candidates[0]) if view.recognition.candidates else None}
+                      for view in views],
+            "added": added,
+            "reviews": reviews,
         }
-        if outcome.event == ScanEvent.ACCEPTED:
-            best = outcome.candidates[0]
-            try:
-                entry = add_cards(session, user_id, best.oracle_id, 1, location_id, best.printing_id)
-            except CollectionRejected as rejected:
-                return {"type": "error", "detail": str(rejected)}
-            message.update(type="added", entry_id=entry.id, quantity=entry.quantity, card=_candidate(best))
-        elif outcome.event == ScanEvent.REVIEW:
-            message.update(type="review", review_id=str(uuid.uuid4()),
-                           candidates=[_candidate(candidate) for candidate in outcome.candidates])
-        return message
 
 
 def _setup_frame(data: bytes) -> dict:
@@ -114,9 +166,11 @@ def _setup_frame(data: bytes) -> dict:
 async def scan(websocket: WebSocket) -> None:
     """
     A scan session: the page sends camera frames as binary JPEG messages, one at a time, and gets
-    one JSON message per frame back: where the card is and what it looks like (`frame`), a card
-    just added to the collection at the session's location (`added`), or a card to choose by hand
-    (`review`), or why a frame could not be handled (`error`). The location is the query parameter
+    one JSON message per frame back: `frame` with the scan sheet in view (`template`, None without
+    one, and no slots while a sheet seen moments ago is out of sight), each slot's outline, best card and status (empty, seen, counted, review; a single slot
+    without a sheet), the cards just added to the collection at the session's location (`added`)
+    and the cards to choose by hand (`reviews`), each naming its slot; or why a frame could not be
+    handled (`error`). The location is the query parameter
     `location` (an id; missing for none). With `mode=setup` nothing is scanned: each frame of an
     empty scan sheet is answered with the camera setup checks (`setup`). The session must be signed in and the page served from
     this host or an allowed origin; each frame checks the session again, so a sign-out or
@@ -136,7 +190,7 @@ async def scan(websocket: WebSocket) -> None:
         return
     await websocket.accept()
     setup = websocket.query_params.get("mode") == "setup"
-    tracker = ScanTracker(settings.recognition_min_margin)
+    scan_state = SheetScan(settings.recognition_min_margin)
     embedder = websocket.app.state.embedder
     try:
         while True:
@@ -157,6 +211,6 @@ async def scan(websocket: WebSocket) -> None:
                 await websocket.send_json(await run_in_threadpool(_setup_frame, data))
             else:
                 await websocket.send_json(await run_in_threadpool(_scan_frame, user_id, location_id, data, embedder,
-                                                                  tracker))
+                                                                  scan_state))
     except WebSocketDisconnect:
         return

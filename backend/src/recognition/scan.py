@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
+import cv2
+import numpy as np
+
 from recognition.search import Candidate, Recognition
 
 
@@ -84,3 +87,131 @@ class ScanTracker:
 
     def _reset_streak(self) -> None:
         self._streak_card, self._streak, self._streak_certain, self._certain_streak = None, 0, False, 0
+
+
+class SlotStatus(StrEnum):
+    """What a slot shows: nothing, a card not decided yet, a card counted, or a card sent to review."""
+
+    EMPTY = "empty"
+    SEEN = "seen"
+    COUNTED = "counted"
+    REVIEW = "review"
+
+
+@dataclass(frozen=True)
+class SlotDecision:
+    slot: int
+    event: ScanEvent
+    candidates: list[Candidate]
+
+
+@dataclass(frozen=True)
+class SlotView:
+    recognition: Recognition
+    status: SlotStatus
+
+
+FINGERPRINT_SIZE = (16, 22)
+SAME_SLOT_DIFFERENCE = 10.0
+LOST_SHEET_FRAMES = 10
+
+
+def fingerprint(image: np.ndarray) -> np.ndarray:
+    """A tiny grey thumbnail of a slot image, to tell whether a slot still shows what was searched."""
+    grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    return cv2.resize(grey, FINGERPRINT_SIZE, interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+class _Slots:
+    """The trackers of one set of slots (a sheet's, or the single one without a sheet), with each slot's last search."""
+
+    def __init__(self, count: int, min_margin: float, gone_frames: int):
+        self.trackers = [ScanTracker(min_margin, gone_frames=gone_frames) for _ in range(count)]
+        self.last: list[Recognition | None] = [None] * count
+        self.prints: list[np.ndarray | None] = [None] * count
+        self.kinds = [SlotStatus.SEEN] * count
+
+    def observe(self, recognitions: list[Recognition],
+                prints: list[np.ndarray | None]) -> tuple[list[SlotView], list[SlotDecision]]:
+        views, decisions = [], []
+        for slot, (tracker, recognition) in enumerate(zip(self.trackers, recognitions)):
+            outcome = tracker.observe(recognition)
+            if outcome.event != ScanEvent.NONE:
+                decisions.append(SlotDecision(slot, outcome.event, outcome.candidates))
+                self.kinds[slot] = SlotStatus.COUNTED if outcome.event == ScanEvent.ACCEPTED else SlotStatus.REVIEW
+            views.append(SlotView(recognition, self._status(slot, tracker, recognition)))
+            if not recognition.candidates:
+                self.last[slot], self.prints[slot] = None, None
+            elif prints[slot] is not None:
+                self.last[slot], self.prints[slot] = recognition, prints[slot]
+        return views, decisions
+
+    def _status(self, slot: int, tracker: ScanTracker, recognition: Recognition) -> SlotStatus:
+        if not recognition.candidates:
+            return SlotStatus.EMPTY
+        if tracker.counted is not None and tracker.counted == recognition.candidates[0].oracle_id:
+            return self.kinds[slot]
+        return SlotStatus.SEEN
+
+
+class SheetScan:
+    """
+    A scan over the slots in view: one `ScanTracker` per slot of the scan sheet (or a single one
+    without a sheet), so cards lying side by side on a grid each count once, and a card counts
+    again only after its own slot was empty. On a sheet one empty frame is enough for a card to
+    have left, since an empty slot shows bare paper; without a sheet the tracker's default applies.
+
+    A slot whose card is decided (counted or sent to review) need not be searched again while it
+    looks as it did at its last search: `settled` compares a tiny thumbnail (`fingerprint`) and
+    returns the last recognition only if the mean grey difference stays below
+    SAME_SLOT_DIFFERENCE. A hand reaching in or a swapped card changes the thumbnail, so the slot
+    is searched again.
+
+    A sheet lost for a few frames (markers covered by a hand, motion blur) keeps its slots' state:
+    while a sheet was seen within LOST_SHEET_FRAMES frames, `sheet_recent` is true and such frames
+    are neither searched nor counted (`observe` with no recognitions), so the cards on the sheet do
+    not count again when it reappears. Only a different sheet starts afresh. A rejected booking
+    after `observe` leaves the trackers as they are: those cards are not offered again until they
+    leave their slot.
+    """
+
+    def __init__(self, min_margin: float):
+        self._min_margin = min_margin
+        self._template: str | None = None
+        self._sheet: _Slots | None = None
+        self._free = _Slots(1, min_margin, gone_frames=2)
+        self._since_sheet = LOST_SHEET_FRAMES
+
+    @property
+    def sheet_recent(self) -> bool:
+        """Whether a sheet was in view within the last LOST_SHEET_FRAMES frames."""
+        return self._sheet is not None and self._since_sheet < LOST_SHEET_FRAMES
+
+    def settled(self, template: str, slot: int, print_: np.ndarray) -> Recognition | None:
+        """The last recognition of a slot whose decided card still lies there unchanged, else None."""
+        state = self._sheet
+        if template != self._template or state is None or slot >= len(state.trackers):
+            return None
+        last, known = state.last[slot], state.prints[slot]
+        if last is None or known is None or state.trackers[slot].counted != last.candidates[0].oracle_id:
+            return None
+        return last if float(np.abs(known - print_).mean()) < SAME_SLOT_DIFFERENCE else None
+
+    def observe(self, template: str | None, recognitions: list[Recognition],
+                prints: list[np.ndarray | None] | None = None) -> tuple[list[SlotView], list[SlotDecision]]:
+        """
+        Feeds each slot's tracker with its recognition; returns every slot's state and the decisions
+        of this frame. `prints` holds the fingerprint of each slot searched in this frame (None for
+        a slot answered by `settled`). No recognitions mark a frame whose sheet is out of sight.
+        """
+        prints = prints if prints is not None else [None] * len(recognitions)
+        if template is None:
+            self._since_sheet += 1
+            if not recognitions:
+                return [], []
+            return self._free.observe(recognitions, prints)
+        self._since_sheet = 0
+        if template != self._template or self._sheet is None or len(recognitions) != len(self._sheet.trackers):
+            self._template = template
+            self._sheet = _Slots(len(recognitions), self._min_margin, gone_frames=1)
+        return self._sheet.observe(recognitions, prints)

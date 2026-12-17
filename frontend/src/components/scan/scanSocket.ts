@@ -8,11 +8,25 @@ export interface ScanCard {
     image_normal: string | null
 }
 
-interface FrameFields {
+/** What a slot shows: nothing, a card not decided yet, a counted card, or a card sent to review. */
+export type SlotStatus = 'empty' | 'seen' | 'counted' | 'review'
+
+/** One slot of the scan sheet in view (or the single card held up without a sheet). */
+export interface ScanSlot {
     corners: [number, number][] | null
+    status: SlotStatus
+    best: ScanCard | null
+}
+
+/** The scan's answer to one frame: the slots in view and what this frame added or sent to review. */
+export interface FrameMessage {
+    type: 'frame'
     width: number
     height: number
-    best: ScanCard | null
+    template: string | null
+    slots: ScanSlot[]
+    added: { slot: number, entry_id: number, quantity: number, card: ScanCard }[]
+    reviews: { slot: number, review_id: string, candidates: ScanCard[] }[]
 }
 
 /** One check of the camera setup on an empty scan sheet. */
@@ -35,9 +49,7 @@ export interface SetupMessage {
 /** One answer of the scan socket per frame sent. */
 export type ScanMessage =
     | SetupMessage
-    | ({ type: 'frame' } & FrameFields)
-    | ({ type: 'added', entry_id: number, quantity: number, card: ScanCard } & FrameFields)
-    | ({ type: 'review', review_id: string, candidates: ScanCard[] } & FrameFields)
+    | FrameMessage
     | { type: 'error', detail: string }
 
 /** The address of the scan socket on this host for a location (or none), scanning or checking the camera setup. */

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from db.cards import Card, Printing, PrintingEmbedding
 from recognition.detection import find_card, guide_crop
 from recognition.embedding import Embedder
-from recognition.sheet import FoundSheet, find_sheet
+from recognition.sheet import find_sheet
 
 NEIGHBOURS = 200
 EDGE_SEARCH_WIDTH = 960
@@ -79,32 +79,30 @@ def recognise_image(session: Session, embedder: Embedder, image: np.ndarray,
     Looks up the most similar cards for a straightened card image and for it turned upside down,
     since a card may lie either way round; the way round whose best card is more similar wins.
     """
-    vectors = embedder.embed([image, cv2.rotate(image, cv2.ROTATE_180)])
-    results = [nearest_cards(session, vector, embedder.name) for vector in vectors]
-    candidates, margin = max(results, key=lambda result: result[0][0].similarity if result[0] else -1.0)
-    return Recognition(corners=corners, candidates=candidates, margin=margin)
+    return recognise_images(session, embedder, [(image, corners)])[0]
 
 
-def recognise_slots(session: Session, embedder: Embedder, sheet: FoundSheet) -> list[Recognition]:
-    """One recognition per slot of a found sheet, in slot order; an empty slot yields no candidates."""
-    return [recognise_image(session, embedder, slot.image, slot.corners) if slot.occupied
-            else Recognition(corners=slot.corners, candidates=[], margin=0.0) for slot in sheet.slots]
+def recognise_images(session: Session, embedder: Embedder,
+                     cards: list[tuple[np.ndarray, list[tuple[float, float]] | None]]) -> list[Recognition]:
+    """`recognise_image` for several straightened card images, embedded in one batch."""
+    if not cards:
+        return []
+    images = [turned for image, _ in cards for turned in (image, cv2.rotate(image, cv2.ROTATE_180))]
+    vectors = embedder.embed(images)
+    recognitions = []
+    for index, (_, corners) in enumerate(cards):
+        results = [nearest_cards(session, vector, embedder.name) for vector in vectors[2 * index:2 * index + 2]]
+        candidates, margin = max(results, key=lambda result: result[0][0].similarity if result[0] else -1.0)
+        recognitions.append(Recognition(corners=corners, candidates=candidates, margin=margin))
+    return recognitions
 
 
-def recognise(session: Session, embedder: Embedder, frame: np.ndarray) -> Recognition:
+def recognise_free(session: Session, embedder: Embedder, frame: np.ndarray) -> Recognition:
     """
-    Recognises the card in a camera frame. On a scan sheet the markers locate the slots exactly
-    and the sheet's patches balance the colours: the first slot holding a card is searched, and a
-    sheet with empty slots only yields no candidates. Without a sheet the card's edges are searched
-    (or the guide frame's centre is taken when no edge stands out) on the frame scaled down to
-    EDGE_SEARCH_WIDTH, the size the edge search is tuned for; corners refer to the full frame.
+    Recognises a card held up without a scan sheet: its edges are searched (or the guide frame's
+    centre is taken when no edge stands out) on the frame scaled down to EDGE_SEARCH_WIDTH, the
+    size the edge search is tuned for; corners refer to the full frame.
     """
-    sheet = find_sheet(frame)
-    if sheet is not None:
-        occupied = [slot for slot in sheet.slots if slot.occupied]
-        if not occupied:
-            return Recognition(corners=sheet.slots[0].corners, candidates=[], margin=0.0)
-        return recognise_image(session, embedder, occupied[0].image, occupied[0].corners)
     scale = min(1.0, EDGE_SEARCH_WIDTH / frame.shape[1])
     small = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else frame
     detected = find_card(small)
@@ -112,3 +110,18 @@ def recognise(session: Session, embedder: Embedder, frame: np.ndarray) -> Recogn
         return recognise_image(session, embedder, guide_crop(small), None)
     corners = [(x / scale, y / scale) for x, y in detected.corners]
     return recognise_image(session, embedder, detected.image, corners)
+
+
+def recognise(session: Session, embedder: Embedder, frame: np.ndarray) -> Recognition:
+    """
+    Recognises the card in a camera frame. On a scan sheet the markers locate the slots exactly
+    and the sheet's patches balance the colours: the first slot holding a card is searched, and a
+    sheet with empty slots only yields no candidates. Without a sheet, see `recognise_free`.
+    """
+    sheet = find_sheet(frame)
+    if sheet is None:
+        return recognise_free(session, embedder, frame)
+    occupied = [slot for slot in sheet.slots if slot.occupied]
+    if not occupied:
+        return Recognition(corners=sheet.slots[0].corners, candidates=[], margin=0.0)
+    return recognise_image(session, embedder, occupied[0].image, occupied[0].corners)

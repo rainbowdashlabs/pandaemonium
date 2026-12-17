@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest'
-import {containPlacement} from './overlay'
+import {containPlacement, slotOutlines} from './overlay'
+import type {ScanCard, ScanSlot} from './scanSocket'
 
 describe('containPlacement', () => {
     it('fills a box of the same shape', () => {
@@ -12,5 +13,27 @@ describe('containPlacement', () => {
 
     it('centres a wide picture in a tall box', () => {
         expect(containPlacement(1000, 1000, 1000, 500)).toEqual({x: 0, y: 250, scale: 1})
+    })
+})
+
+const CORNERS: [number, number][] = [[0, 0], [10, 0], [10, 14], [0, 14]]
+const ELVES: ScanCard = {oracle_id: 'o', name: 'Llanowar Elves', similarity: 0.9, printing_id: 'p', set_code: 'm19', image_normal: null}
+
+describe('slotOutlines', () => {
+    const slots: ScanSlot[] = [
+        {corners: CORNERS, status: 'counted', best: ELVES},
+        {corners: CORNERS, status: 'empty', best: null},
+        {corners: CORNERS, status: 'review', best: ELVES},
+        {corners: null, status: 'seen', best: ELVES},
+    ]
+
+    it('colours slots by status and labels occupied ones on a sheet', () => {
+        const outlines = slotOutlines(slots, true)
+        expect(outlines.map(outline => outline.color)).toEqual(['#22c55e', 'rgba(255, 255, 255, 0.35)', '#f59e0b'])
+        expect(outlines.map(outline => outline.label)).toEqual(['Llanowar Elves', null, 'Llanowar Elves'])
+    })
+
+    it('does not label the card held up without a sheet', () => {
+        expect(slotOutlines(slots.slice(0, 1), false)[0].label).toBeNull()
     })
 })

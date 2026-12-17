@@ -86,6 +86,8 @@ export default {
         closed: 'Die Verbindung zum Server ist getrennt. Starte die Kamera neu, ggf. nach erneutem Anmelden.',
         reviewTitle: 'Bitte auswählen ({count})',
         reviewHint: 'Welche Karte war das?',
+        reviewHintSlot: 'Feld {slot}: Welche Karte liegt dort?',
+        reviewHintSheet: 'Welche Karte liegt auf der Vorlage?',
         none: 'Keine davon',
         addedTitle: 'Hinzugefügt ({count})',
         nothingYet: 'Noch keine Karte erkannt.',
