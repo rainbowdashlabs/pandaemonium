@@ -267,6 +267,7 @@ onBeforeUnmount(() => {
         </UFormField>
         <UButton v-if="!running" icon="i-lucide-camera" :loading="status === 'starting'" :label="t('scan.start')" @click="start"/>
         <UButton v-else icon="i-lucide-square" color="neutral" variant="outline" :label="t('scan.stop')" @click="stop"/>
+        <UButton to="/scannen/vorlage" icon="i-lucide-printer" color="neutral" variant="outline" :label="t('templates.link')"/>
         <UButton :icon="sound ? 'i-lucide-volume-2' : 'i-lucide-volume-x'" color="neutral" variant="ghost"
                  :aria-label="t('scan.sound')" :aria-pressed="sound" @click="sound = !sound"/>
       </div>

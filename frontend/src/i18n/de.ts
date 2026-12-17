@@ -223,6 +223,24 @@ export default {
             commanderInFormat: 'Dieses Format kennt keinen Commander-Bereich.',
         },
     },
+    templates: {
+        title: 'Scanvorlage',
+        link: 'Vorlage drucken',
+        intro: 'Leg die Karten zum Scannen auf eine gedruckte Vorlage. Die Markierungen in den Ecken zeigen der Kamera genau, wo das Blatt und jedes Kartenfeld liegt, auch auf unruhigem Untergrund und bei schrägem Blick; die Farbfelder gleichen Licht und Farbstich aus.',
+        scaleTitle: 'In Originalgröße drucken',
+        scaleText: 'Im Druckdialog „Tatsächliche Größe“ bzw. 100 % wählen, nicht „An Seite anpassen“, und die Rastervorlage im Querformat drucken. Der schwarze Balken muss danach genau 50 mm lang sein.',
+        print: 'Drucken',
+        printHint: 'In Originalgröße drucken · der Balken misst 50 mm',
+        slot: 'Feld {number}',
+        single: {
+            title: 'Pandaemonium · Einzelkarte',
+            text: 'Ein Feld für eine Karte nach der anderen.',
+        },
+        grid: {
+            title: 'Pandaemonium · Raster',
+            text: 'Sechs Felder: mehrere Karten hinlegen und gemeinsam scannen. Im Querformat drucken.',
+        },
+    },
     locations: {
         title: 'Lagerorte',
         add: 'Anlegen',
