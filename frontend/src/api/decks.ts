@@ -30,11 +30,18 @@ export interface DeckCard {
     board: Board
     quantity: number
     ownership: Ownership
+    printed_names?: string[]
 }
 
 export interface Issue {
     code: string
     params: Record<string, string | number>
+}
+
+/** Another format the deck was checked against, and the rules it would break there. */
+export interface FormatFit {
+    format: string
+    issues: Issue[]
 }
 
 export interface Deck {
@@ -45,6 +52,7 @@ export interface Deck {
     mechanics: string[]
     cards: DeckCard[]
     issues: Issue[]
+    other_formats?: FormatFit[]
     updated_at: string
 }
 

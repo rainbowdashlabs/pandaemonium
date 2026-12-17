@@ -151,6 +151,18 @@ def check_deck(format_name: str, lines: list[DeckLine]) -> list[Issue]:
     return issues
 
 
+def other_formats(format_name: str, lines: list[DeckLine]) -> list[tuple[str, list[Issue]]]:
+    """
+    The deck checked against every other format of its kind (commander formats only against
+    commander formats, the others among themselves, since their sizes differ anyway): each format
+    with the rules the deck would break there, fewest first, then in the order of FORMATS.
+    """
+    commander = FORMATS[format_name].commander
+    checked = [(name, check_deck(name, lines)) for name, rules in FORMATS.items()
+               if name != format_name and rules.commander == commander]
+    return sorted(checked, key=lambda item: len(item[1]))
+
+
 def _commander_issues(commanders: list[Card], played: list[DeckLine]) -> list[Issue]:
     issues = []
     if not commanders:

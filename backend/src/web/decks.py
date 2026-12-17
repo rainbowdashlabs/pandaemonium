@@ -16,7 +16,7 @@ from services.collection import MAX_QUANTITY, CollectionRejected
 from services.combos import Combo, ComboCard, ComboError, ComboFinder
 from services.deck_scan import Source, scan_into_deck, undo_deck_scan
 from services.together import played_together
-from services.deck_rules import check_deck, is_basic_land
+from services.deck_rules import check_deck, is_basic_land, other_formats
 from services.decks import (DeckRejected, add_lines, change_card, check_format, deck_lines, export_text, move_card,
                             own_deck, ownership, rule_lines, set_card, touch)
 from services.ids import as_uuid
@@ -63,10 +63,13 @@ class OwnershipView(BaseModel):
 
 
 class DeckCardView(BaseModel):
+    """A card of the deck, with the printed names of its printings (a German one, say) for the deck's search."""
+
     card: CardSummary
     board: str
     quantity: int
     ownership: OwnershipView
+    printed_names: list[str] = []
 
 
 class IssueView(BaseModel):
@@ -74,8 +77,18 @@ class IssueView(BaseModel):
     params: dict
 
 
+class FormatFit(BaseModel):
+    """Another format the deck was checked against, and the rules it would break there."""
+
+    format: str
+    issues: list[IssueView]
+
+
 class DeckDetail(BaseModel):
-    """A deck with its cards, how the collection covers them and the rules it breaks."""
+    """
+    A deck with its cards, how the collection covers them and the rules it breaks; when it breaks
+    any, how it would fare in the other formats of its kind (`other_formats`), fewest issues first.
+    """
 
     id: int
     name: str
@@ -85,6 +98,7 @@ class DeckDetail(BaseModel):
     cards: list[DeckCardView]
     issues: list[IssueView]
     updated_at: datetime
+    other_formats: list[FormatFit] = []
 
 
 class CardChange(BaseModel):
@@ -130,15 +144,26 @@ def deck_detail(session, deck: Deck) -> DeckDetail:
     """Everything the deck page shows."""
     rows = deck_lines(session, deck)
     covered = ownership(session, deck, {card.oracle_id for _, card in rows})
+    printed: dict[str, list[str]] = {}
+    for oracle_id, name in session.execute(
+            select(Printing.oracle_id, Printing.printed_name).distinct()
+            .where(Printing.oracle_id.in_({card.oracle_id for _, card in rows}), Printing.printed_name.is_not(None))
+            .order_by(Printing.oracle_id, Printing.printed_name)):
+        printed.setdefault(oracle_id, []).append(name)
     cards = [DeckCardView(
         card=CardSummary.of(card), board=line.board, quantity=line.quantity,
         ownership=OwnershipView(status=covered[card.oracle_id].status, owned=covered[card.oracle_id].owned,
                                 other_decks=covered[card.oracle_id].other_decks,
                                 locations=covered[card.oracle_id].locations),
+        printed_names=printed.get(card.oracle_id, []),
     ) for line, card in rows]
-    issues = [IssueView(code=issue.code, params=issue.params) for issue in check_deck(deck.format, rule_lines(rows))]
+    lines = rule_lines(rows)
+    issues = [IssueView(code=issue.code, params=issue.params) for issue in check_deck(deck.format, lines)]
+    fits = [FormatFit(format=name, issues=[IssueView(code=issue.code, params=issue.params) for issue in found])
+            for name, found in other_formats(deck.format, lines)] if issues else []
     return DeckDetail(id=deck.id, name=deck.name, format=deck.format, description=deck.description,
-                      mechanics=deck.mechanics, cards=cards, issues=issues, updated_at=deck.updated_at)
+                      mechanics=deck.mechanics, cards=cards, issues=issues, updated_at=deck.updated_at,
+                      other_formats=fits)
 
 
 @router.get("/decks")

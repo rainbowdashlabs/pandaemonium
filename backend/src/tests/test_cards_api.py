@@ -2,12 +2,15 @@ import tempfile
 import threading
 from pathlib import Path
 
+from sqlalchemy import func, select
+
 import main
 from db.cards import CardTag
 from db.engine import SessionFactory
 from db.users import Role
 from services.card_data import sync_cards
 from services.jobs import JobKind, JobRunner
+from services.name_folding import fold
 from tests.auth_client import app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
 from tests.recognition_fixtures import FakeEmbedder
@@ -55,6 +58,21 @@ class CardsApiTest(DatabaseTestCase):
         self.assertEqual(["Llanowar Elves"], self.names(q="elves"))
         self.assertEqual("Sol Ring", self.names(q="s")[0])
         self.assertEqual("Sol Ring", self.names(q="sol ring")[0])
+
+    def test_words_match_in_any_order_partly_and_folded(self):
+        self.assertEqual(["Llanowar Elves"], self.names(q="elfen llan"))
+        self.assertEqual(["Llanowar Elves"], self.names(q="llan elfen"))
+        self.assertEqual(["Llanowar Elves"], self.names(q="VÖN Elfen"))
+        self.assertEqual(["Llanowar Elves"], self.names(q="elv lla"))
+        self.assertEqual(["Delver of Secrets // Insectile Aberration"], self.names(q="secr delv"))
+        self.assertEqual([], self.names(q="elfen ring"))
+
+    def test_the_database_folds_names_as_the_search_folds_words(self):
+        samples = ["Ungezähmter Hunger", "UNGEZAEHMTER", "Straße", "Éowyn, Lady of Rohan", "Lim-Dûl's Vault", "Jötun Grunt"]
+        with SessionFactory() as session:
+            folded = [session.scalar(select(func.fold_name(sample))) for sample in samples]
+        self.assertEqual([fold(sample) for sample in samples], folded)
+        self.assertEqual(fold("ungezaehmt"), fold("Ungezähmt"))
 
     def test_like_wildcards_are_matched_literally(self):
         self.assertEqual([], self.names(q="%"))
