@@ -139,6 +139,23 @@ class SheetScanTest(unittest.TestCase):
         events = [scan.observe("single", [seen("a")], [print_])[1] for print_, in frames]
         self.assertEqual(1, sum(len(found) for found in events))
 
+    def test_a_slot_is_moving_while_it_changes_between_frames(self):
+        scan = SheetScan(min_margin=0.05)
+        card, hand = np.full((22, 16), 120, np.float32), np.full((22, 16), 60, np.float32)
+        self.assertFalse(scan.moving("single", 0, card))
+        for _ in range(3):
+            scan.observe("single", [seen("a")], [card], [card])
+        self.assertFalse(scan.moving("single", 0, card + 2))
+        self.assertTrue(scan.moving("single", 0, hand))
+        shadow = card - 15
+        self.assertTrue(scan.moving("single", 0, shadow))
+        views, _ = scan.observe("single", [empty_slot()], [None], [shadow], [shadow])
+        self.assertEqual("moving", views[0].status.value)
+        self.assertEqual("a", scan.settled("single", 0, card).candidates[0].oracle_id)
+        views, _ = scan.observe("single", [empty_slot()], [None], [hand], [hand])
+        self.assertIsNone(scan.settled("single", 0, card))
+        self.assertFalse(scan.moving("grid", 0, hand))
+
     def test_a_sheet_lost_for_a_moment_keeps_its_counted_cards(self):
         scan = SheetScan(min_margin=0.05)
         for _ in range(3):

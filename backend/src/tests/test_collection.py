@@ -11,7 +11,7 @@ from services.card_data import sync_cards
 from services.card_import import import_cards, import_printings
 from tests.auth_client import app_client as signed_out, make_user, signed_in
 from tests.database import DatabaseTestCase
-from tests.scryfall_fixtures import DELVER, LLANOWAR, SOL_RING, FakeScryfall, oracle_entries, printing_entries
+from tests.scryfall_fixtures import DELVER, GERMAN_ELVES, LLANOWAR, SOL_RING, FakeScryfall, oracle_entries, printing_entries
 
 
 FOREST = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6"
@@ -206,3 +206,9 @@ class CollectionTest(DatabaseTestCase):
         for oracle_id, status in (("00000000-0000-0000-0000-000000000000", 404), ("garbage", 404)):
             response = self.alice.post("/api/collection/merge-printings", json={"oracle_id": oracle_id})
             self.assertEqual(status, response.status_code, (oracle_id, response.text))
+
+    def test_entries_of_a_german_printing_carry_its_printed_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
+        entry = self.add(self.alice, LLANOWAR, printing_id=GERMAN_ELVES)
+        self.assertEqual(("de", "Elfen von Llanowar", "Llanowar Elves"), (entry["lang"], entry["printed_name"], entry["card"]["name"]))

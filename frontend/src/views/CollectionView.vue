@@ -208,11 +208,13 @@ onMounted(async () => {
                class="h-10 w-14 shrink-0 rounded-sm object-cover"/>
           <span class="flex min-w-0 flex-col">
             <span class="truncate font-medium">
-              {{ entry.card.name }}
+              {{ entry.printed_name ?? entry.card.name }}
               <UBadge v-if="entry.foil" size="sm" color="warning" variant="subtle" :label="t('collection.foil')"/>
               <span v-if="entry.set_code" class="text-xs text-muted">({{ entry.set_code.toUpperCase() }}<template v-if="entry.lang && entry.lang !== 'en'"> · {{ entry.lang.toUpperCase() }}</template>)</span>
             </span>
-            <span class="truncate text-xs text-muted">{{ entry.card.type_line }}</span>
+            <span class="truncate text-xs text-muted">
+              <template v-if="entry.printed_name">{{ entry.card.name }} · </template>{{ entry.card.type_line }}
+            </span>
           </span>
         </button>
         <div class="w-44">

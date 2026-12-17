@@ -17,7 +17,7 @@ describe('containPlacement', () => {
 })
 
 const CORNERS: [number, number][] = [[0, 0], [10, 0], [10, 14], [0, 14]]
-const ELVES: ScanCard = {oracle_id: 'o', name: 'Llanowar Elves', similarity: 0.9, printing_id: 'p', set_code: 'm19', image_normal: null, basic_land: false}
+const ELVES: ScanCard = {oracle_id: 'o', name: 'Llanowar Elves', similarity: 0.9, printing_id: 'p', set_code: 'm19', image_normal: null, basic_land: false, printed_name: null}
 
 describe('slotOutlines', () => {
     const slots: ScanSlot[] = [
@@ -31,6 +31,11 @@ describe('slotOutlines', () => {
         const outlines = slotOutlines(slots, true)
         expect(outlines.map(outline => outline.color)).toEqual(['#22c55e', 'rgba(255, 255, 255, 0.35)', '#f59e0b'])
         expect(outlines.map(outline => outline.label)).toEqual(['Llanowar Elves', null, 'Llanowar Elves'])
+    })
+
+    it('labels a German printing with its printed name', () => {
+        const german = {...ELVES, printed_name: 'Elfen von Llanowar'}
+        expect(slotOutlines([{corners: CORNERS, status: 'seen', best: german}], true)[0].label).toBe('Elfen von Llanowar')
     })
 
     it('does not label the card held up without a sheet', () => {

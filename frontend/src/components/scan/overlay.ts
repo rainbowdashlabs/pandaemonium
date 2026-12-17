@@ -1,4 +1,4 @@
-import type {ScanSlot, SlotStatus} from './scanSocket'
+import {type ScanSlot, shownName, type SlotStatus} from './scanSocket'
 
 /** Where a picture of the given size appears inside a box with `object-fit: contain`. */
 export interface Placement {
@@ -22,6 +22,7 @@ export interface Outline {
 
 const SLOT_COLORS: Record<SlotStatus, string> = {
     empty: 'rgba(255, 255, 255, 0.35)',
+    moving: 'rgba(255, 255, 255, 0.6)',
     seen: '#ffffff',
     counted: '#22c55e',
     review: '#f59e0b',
@@ -32,6 +33,6 @@ export function slotOutlines(slots: ScanSlot[], onSheet: boolean): Outline[] {
     return slots.flatMap(slot => slot.corners ? [{
         corners: slot.corners,
         color: SLOT_COLORS[slot.status],
-        label: onSheet && slot.status !== 'empty' ? slot.best?.name ?? null : null,
+        label: onSheet && slot.status !== 'empty' && slot.status !== 'moving' && slot.best ? shownName(slot.best) : null,
     }] : [])
 }

@@ -5,8 +5,9 @@ import {addToCollection, changeEntry, fetchLocations, type Location} from '../ap
 import LocationSelect from '../components/collection/LocationSelect.vue'
 import CheckStatus from '../components/checks/CheckStatus.vue'
 import {containPlacement, type Outline, slotOutlines} from '../components/scan/overlay'
+import {placeOf, type Review, ReviewBoard} from '../components/scan/reviews'
 import {
-    beep, guideRect, loadKeepPrinting, saveKeepPrinting, type ScanCard, type ScanMessage, scanSettings, type ScanSource, scanUrl,
+    beep, guideRect, loadKeepPrinting, shownName, saveKeepPrinting, type ScanCard, type ScanMessage, scanSettings, type ScanSource, scanUrl,
     type SetupMessage,
 } from '../components/scan/scanSocket'
 import {type DeckSummary, fetchDecks, scanIntoDeck, undoDeckScan} from '../api/decks'
@@ -25,14 +26,6 @@ interface Added {
     deckId: number | null
     source: ScanSource | null
     undone: boolean
-}
-
-interface Review {
-    id: string
-    candidates: ScanCard[]
-    locationId: number | null
-    deckId: number | null
-    place: 'free' | 'sheet' | number
 }
 
 const video = ref<HTMLVideoElement | null>(null)
@@ -57,6 +50,7 @@ const status = ref<'idle' | 'starting' | 'scanning' | 'unavailable' | 'denied' |
 const best = ref<ScanCard | null>(null)
 const added = ref<Added[]>([])
 const reviews = ref<Review[]>([])
+let board = new ReviewBoard()
 const sound = ref(true)
 const keepPrinting = ref(loadKeepPrinting())
 const mode = ref<'scan' | 'setup'>('scan')
@@ -122,6 +116,7 @@ function connect() {
     closeSocket()
     waiting = false
     setup.value = null
+    board = new ReviewBoard()
     const current = new WebSocket(scanUrl(window.location, {locationId: location.value, deckId: deck.value, mode: mode.value}))
     current.binaryType = 'arraybuffer'
     socket = current
@@ -206,9 +201,10 @@ function handle(message: ScanMessage) {
             deckId: deck.value, source: card.source, undone: false})
         for (const entry of added.value) if (entry.entryId === card.entry_id) entry.quantity = card.quantity
     }
+    board.see(message.slots.map((slot, index) => ({place: placeOf(onSheet, message.slots.length, index), status: slot.status})))
     for (const review of message.reviews) {
-        reviews.value.unshift({id: review.review_id, candidates: review.candidates, locationId: location.value, deckId: deck.value,
-            place: !onSheet ? 'free' : message.slots.length > 1 ? review.slot + 1 : 'sheet'})
+        reviews.value = board.add(reviews.value, {id: review.review_id, candidates: review.candidates,
+            locationId: location.value, deckId: deck.value, place: placeOf(onSheet, message.slots.length, review.slot)})
     }
     if (sound.value && audio && message.added.length) beep(audio)
     else if (sound.value && audio && message.reviews.length) beep(audio, 440, 0.2)
@@ -380,7 +376,7 @@ onBeforeUnmount(() => {
         <video ref="video" class="block w-full object-contain" :class="{'aspect-video': !running}" muted playsinline/>
         <canvas ref="overlay" class="pointer-events-none absolute inset-0 h-full w-full"/>
         <div v-if="running && best" class="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-sm text-white">
-          {{ best.name }}
+          {{ shownName(best) }}
         </div>
         <div v-if="!running" class="absolute inset-0 flex items-center justify-center p-6 text-center text-white/80">
           {{ t('scan.idle') }}
@@ -405,8 +401,12 @@ onBeforeUnmount(() => {
           <UCard v-for="review in reviews" :key="review.id">
             <p class="m-0 mb-2 text-sm text-muted">{{ reviewHint(review) }}</p>
             <div class="flex flex-wrap gap-2">
-              <UButton v-for="card in review.candidates" :key="card.oracle_id" size="sm" color="neutral" variant="outline"
-                       :label="card.name" @click="choose(review, card)"/>
+              <button v-for="card in review.candidates" :key="card.oracle_id" type="button"
+                      class="flex w-24 flex-col items-center gap-1 rounded-md border border-default p-1 text-center text-xs hover:border-primary focus-visible:outline-2 focus-visible:outline-primary"
+                      :title="card.printed_name ? card.name : undefined" @click="choose(review, card)">
+                <img v-if="card.image_normal" :src="card.image_normal" alt="" loading="lazy" class="w-full rounded-sm"/>
+                <span class="line-clamp-2">{{ shownName(card) }}</span>
+              </button>
               <UButton size="sm" color="neutral" variant="ghost" :label="t('scan.none')" @click="dismiss(review)"/>
             </div>
           </UCard>
@@ -420,7 +420,7 @@ onBeforeUnmount(() => {
                 :class="{'opacity-50 line-through': entry.undone}">
               <img v-if="entry.card.image_normal" :src="entry.card.image_normal" alt="" class="h-12 rounded-sm"/>
               <span class="flex min-w-0 grow flex-col">
-                <span class="truncate font-medium">{{ entry.card.name }}</span>
+                <span class="truncate font-medium">{{ shownName(entry.card) }}</span>
                 <span v-if="entry.setCode" class="text-xs text-muted">{{ entry.setCode.toUpperCase() }}</span>
               </span>
               <UButton v-if="!entry.undone" size="sm" color="neutral" variant="ghost" icon="i-lucide-undo-2"

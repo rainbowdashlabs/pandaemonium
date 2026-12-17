@@ -42,6 +42,7 @@ class EntryView(BaseModel):
     printing_id: str | None
     set_code: str | None
     lang: str | None = None
+    printed_name: str | None = None
     updated_at: datetime
 
 
@@ -159,6 +160,7 @@ def _entry_view(entry: CollectionEntry, card: Card, location: Location | None, p
                      location_id=entry.location_id, location=location.name if location else None,
                      printing_id=entry.printing_id, set_code=printing.set_code if printing else None,
                      lang=printing.lang if printing else None,
+                     printed_name=printing.printed_name if printing else None,
                      updated_at=entry.updated_at)
 
 

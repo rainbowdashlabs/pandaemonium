@@ -7,6 +7,7 @@ export interface ScanCard {
     set_code: string
     image_normal: string | null
     basic_land: boolean
+    printed_name: string | null
 }
 
 /** Where a copy scanned into a deck was taken from, to put it back on undo. */
@@ -16,8 +17,8 @@ export interface ScanSource {
     foil: boolean
 }
 
-/** What a slot shows: nothing, a card not decided yet, a counted card, or a card sent to review. */
-export type SlotStatus = 'empty' | 'seen' | 'counted' | 'review'
+/** What a slot shows: nothing, something in motion, a card not decided yet, a counted card, or a card sent to review. */
+export type SlotStatus = 'empty' | 'moving' | 'seen' | 'counted' | 'review'
 
 /** One slot of the scan sheet in view (or the single card held up without a sheet). */
 export interface ScanSlot {
@@ -120,4 +121,9 @@ export function saveKeepPrinting(value: boolean, storage: Pick<Storage, 'setItem
     } catch {
         return
     }
+}
+
+/** The name to show for a scanned card: the printed name of its printing (a German name, say), else its English name. */
+export function shownName(card: Pick<ScanCard, 'name' | 'printed_name'>): string {
+    return card.printed_name ?? card.name
 }

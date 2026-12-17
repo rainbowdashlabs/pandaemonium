@@ -18,7 +18,7 @@ CARDS = 3
 
 @dataclass(frozen=True)
 class Candidate:
-    """A card the image may show, with the most similar of its printings."""
+    """A card the image may show, with the most similar of its printings and that printing's printed name (a German name, say)."""
 
     oracle_id: str
     name: str
@@ -28,6 +28,7 @@ class Candidate:
     collector_number: str
     image_normal: str | None
     type_line: str = ""
+    printed_name: str | None = None
 
     @property
     def basic_land(self) -> bool:
@@ -59,18 +60,18 @@ def nearest_cards(session: Session, vector: list[float], model: str) -> tuple[li
     distance = PrintingEmbedding.embedding.cosine_distance(vector)
     rows = session.execute(
         select(Printing.scryfall_id, Printing.oracle_id, Printing.set_code, Printing.collector_number,
-               Printing.image_normal, Card.name, Card.type_line, distance)
+               Printing.image_normal, Card.name, Card.type_line, Printing.printed_name, distance)
         .select_from(PrintingEmbedding)
         .join(Printing, Printing.scryfall_id == PrintingEmbedding.scryfall_id)
         .join(Card, Card.oracle_id == Printing.oracle_id)
         .where(PrintingEmbedding.model == model)
         .order_by(distance).limit(NEIGHBOURS)).all()
     candidates: dict[str, Candidate] = {}
-    for scryfall_id, oracle_id, set_code, number, image, name, type_line, cosine_distance in rows:
+    for scryfall_id, oracle_id, set_code, number, image, name, type_line, printed_name, cosine_distance in rows:
         if oracle_id not in candidates:
             candidates[oracle_id] = Candidate(oracle_id=oracle_id, name=name, similarity=1 - float(cosine_distance),
                                               printing_id=scryfall_id, set_code=set_code, collector_number=number,
-                                              image_normal=image, type_line=type_line)
+                                              image_normal=image, type_line=type_line, printed_name=printed_name)
             if len(candidates) == CARDS:
                 break
     found = list(candidates.values())

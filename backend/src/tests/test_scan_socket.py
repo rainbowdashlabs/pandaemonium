@@ -4,18 +4,19 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from starlette.websockets import WebSocketDisconnect
 
 import main
 from db.engine import SessionFactory
+from db.cards import PrintingEmbedding
 from db.users import AppUser
 from services.card_data import sync_cards
 from tests.auth_client import app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
 from tests.recognition_fixtures import IMAGE_SEEDS, FakeEmbedder, card_image, index_fixture_printings, photographed
 from recognition.templates import GRID
-from tests.scryfall_fixtures import DELVER, LLANOWAR, FakeScryfall
+from tests.scryfall_fixtures import DELVER, GERMAN_ELVES, LLANOWAR, FakeScryfall
 from tests.sheet_fixtures import photograph as photograph_sheet, render_sheet
 from web.settings import settings
 
@@ -105,6 +106,19 @@ class ScanSocketTest(DatabaseTestCase):
                 self.alice.websocket_connect(f"/api/scan?deck={deck}", headers=ORIGIN) as socket:
             socket.receive_json()
         self.assertEqual(1008, raised.exception.code)
+
+    def test_a_german_printing_is_named_by_its_printed_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
+        embedder = main.app.state.embedder
+        with SessionFactory.begin() as session:
+            session.execute(delete(PrintingEmbedding).where(PrintingEmbedding.scryfall_id == "66666666-6666-6666-6666-666666666666"))
+            session.add(PrintingEmbedding(scryfall_id=GERMAN_ELVES, model=embedder.name, image_url="https://img/m19-elves-de.jpg",
+                                          embedding=embedder.embed([card_image(IMAGE_SEEDS["m19"])])[0]))
+        with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
+            socket.send_bytes(self.elves)
+            best = socket.receive_json()["slots"][0]["best"]
+        self.assertEqual(("Llanowar Elves", "Elfen von Llanowar"), (best["name"], best["printed_name"]))
 
     def test_unreadable_frames_are_reported_and_the_scan_goes_on(self):
         with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
@@ -209,7 +223,7 @@ class ScanSocketTest(DatabaseTestCase):
 
         elves, delver = grid_frame(IMAGE_SEEDS["m19"]), grid_frame(IMAGE_SEEDS["isd"])
         lost = cv2.imencode(".jpg", np.full((900, 1600, 3), 90, np.uint8))[1].tobytes()
-        frames = [elves] * 3 + [lost] + [elves] * 3 + [delver] * 3
+        frames = [elves] * 3 + [lost] + [elves] * 3 + [delver] * 4
         with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
             messages = []
             for frame in frames:
@@ -217,7 +231,7 @@ class ScanSocketTest(DatabaseTestCase):
                 messages.append(socket.receive_json())
         self.assertEqual(([], None), (messages[3]["slots"], messages[3]["template"]))
         added = [[card["card"]["oracle_id"] for card in message["added"]] for message in messages]
-        self.assertEqual([[], [], [LLANOWAR], [], [], [], [], [], [], [DELVER]], added)
+        self.assertEqual([[], [], [LLANOWAR], [], [], [], [], [], [], [], [DELVER]], added)
 
     def test_cards_taken_off_a_stack_count_one_by_one(self):
         def grid_frame(image) -> bytes:
@@ -235,6 +249,38 @@ class ScanSocketTest(DatabaseTestCase):
                 added += len(socket.receive_json()["added"])
         self.assertEqual(2, added)
         self.assertEqual(2, self.alice.get("/api/collection").json()["entries"][0]["quantity"])
+
+    def test_a_hand_moving_over_a_slot_is_never_taken_for_a_card(self):
+        def grid_frame(image) -> bytes:
+            sheet = render_sheet(GRID, {0: image})
+            return cv2.imencode(".jpg", photograph_sheet(sheet, size=(1600, 900), tilt=0.03))[1].tobytes()
+
+        hands = [grid_frame(card_image(seed)) for seed in range(20, 26)]
+        embedder = main.app.state.embedder
+        with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket, \
+                mock.patch.object(embedder, "embed", wraps=embedder.embed) as embed:
+            messages = []
+            for frame in hands:
+                socket.send_bytes(frame)
+                messages.append(socket.receive_json())
+        self.assertEqual([], [card for message in messages for card in message["added"] + message["reviews"]])
+        self.assertLessEqual(embed.call_count, 1)
+        self.assertEqual({"moving"}, {message["slots"][0]["status"] for message in messages[1:]})
+
+    def test_a_shadow_passing_over_a_counted_card_does_not_count_it_again(self):
+        sheet = render_sheet(GRID, {0: card_image(IMAGE_SEEDS["m19"])})
+        shaded = sheet.copy()
+        rect = GRID.slots[0]
+        region = shaded[int(rect.y * 4):int((rect.y + rect.height) * 4), int(rect.x * 4):int((rect.x + rect.width) * 4)]
+        region[:] = (region * 0.8).astype(np.uint8)
+        normal, shadow = (cv2.imencode(".jpg", photograph_sheet(image, size=(1600, 900), tilt=0.03))[1].tobytes()
+                          for image in (sheet, shaded))
+        with self.alice.websocket_connect("/api/scan", headers=ORIGIN) as socket:
+            added = 0
+            for frame in [normal] * 3 + [shadow] * 2 + [normal] * 4:
+                socket.send_bytes(frame)
+                added += len(socket.receive_json()["added"])
+        self.assertEqual(1, added)
 
     def test_setup_mode_answers_with_checks_and_adds_nothing(self):
         frame = cv2.imencode(".jpg", photograph_sheet(render_sheet(GRID, {}), size=(1600, 900), tilt=0.03))[1].tobytes()

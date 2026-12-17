@@ -3,6 +3,7 @@ import unittest
 import cv2
 import numpy as np
 
+from recognition.scan import STEADY_DIFFERENCE, fingerprint
 from recognition.sheet import Balance, find_sheet, is_empty
 from recognition.templates import GRID, SINGLE
 from tests.recognition_fixtures import card_image
@@ -58,6 +59,21 @@ class SheetDetectionTest(unittest.TestCase):
                 top, bottom = int(rect.y * 4), int((rect.y + rect.height) * 4)
                 sheet[top:bottom, int(rect.x * 4):int((rect.x + rect.width) * 4)] = 250
         self.assertIsNone(find_sheet(photograph(sheet)))
+
+    def test_a_card_lying_still_under_camera_jitter_does_not_read_as_moving(self):
+        rng = np.random.default_rng(11)
+        sheet = render_sheet(GRID, {0: card_image(1), 3: card_image(2)})
+        prints = []
+        for _ in range(8):
+            frame = photograph(sheet, size=(1600, 900), tilt=0.03 + rng.uniform(-0.004, 0.004))
+            frame = np.roll(frame, (int(rng.integers(-2, 3)), int(rng.integers(-2, 3))), axis=(0, 1))
+            noisy = np.clip(frame.astype(np.float32) + rng.normal(0, 6, frame.shape), 0, 255).astype(np.uint8)
+            decoded = cv2.imdecode(cv2.imencode(".jpg", noisy, [cv2.IMWRITE_JPEG_QUALITY, 80])[1], cv2.IMREAD_COLOR)
+            found = find_sheet(decoded)
+            prints.append([fingerprint(found.slots[index].image) for index in (0, 3)])
+        differences = [float(np.abs(a - b).mean()) for before, after in zip(prints, prints[1:])
+                       for a, b in zip(before, after)]
+        self.assertLess(max(differences), STEADY_DIFFERENCE / 2, differences)
 
     def test_sensor_noise_on_an_empty_slot_is_not_a_card(self):
         rng = np.random.default_rng(3)

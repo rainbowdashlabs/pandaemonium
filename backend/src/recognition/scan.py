@@ -95,9 +95,10 @@ class ScanTracker:
 
 
 class SlotStatus(StrEnum):
-    """What a slot shows: nothing, a card not decided yet, a card counted, or a card sent to review."""
+    """What a slot shows: nothing, something in motion, a card not decided yet, a card counted, or a card sent to review."""
 
     EMPTY = "empty"
+    MOVING = "moving"
     SEEN = "seen"
     COUNTED = "counted"
     REVIEW = "review"
@@ -119,6 +120,7 @@ class SlotView:
 FINGERPRINT_SIZE = (16, 22)
 SAME_SLOT_DIFFERENCE = 10.0
 CHANGED_SLOT_DIFFERENCE = 25.0
+STEADY_DIFFERENCE = 10.0
 LOST_SHEET_FRAMES = 10
 
 
@@ -136,17 +138,22 @@ class _Slots:
         self.last: list[Recognition | None] = [None] * count
         self.prints: list[np.ndarray | None] = [None] * count
         self.decided: list[np.ndarray | None] = [None] * count
+        self.previous: list[np.ndarray | None] = [None] * count
         self.kinds = [SlotStatus.SEEN] * count
 
-    def observe(self, recognitions: list[Recognition],
-                prints: list[np.ndarray | None]) -> tuple[list[SlotView], list[SlotDecision]]:
+    def observe(self, recognitions: list[Recognition], prints: list[np.ndarray | None],
+                moving: list[np.ndarray | None]) -> tuple[list[SlotView], list[SlotDecision]]:
         views, decisions = [], []
         for slot, (tracker, recognition) in enumerate(zip(self.trackers, recognitions)):
             decided = self.decided[slot]
-            if tracker.counted is not None and decided is not None and prints[slot] is not None \
-                    and float(np.abs(decided - prints[slot]).mean()) >= CHANGED_SLOT_DIFFERENCE:
+            changed = prints[slot] if prints[slot] is not None else moving[slot]
+            if tracker.counted is not None and decided is not None and changed is not None \
+                    and float(np.abs(decided - changed).mean()) >= CHANGED_SLOT_DIFFERENCE:
                 tracker.release()
                 self.decided[slot] = None
+            if moving[slot] is not None:
+                views.append(SlotView(recognition, SlotStatus.MOVING))
+                continue
             outcome = tracker.observe(recognition)
             if outcome.event != ScanEvent.NONE:
                 decisions.append(SlotDecision(slot, outcome.event, outcome.candidates))
@@ -186,6 +193,12 @@ class SheetScan:
     the same card again. A hand that only rests on a card a moment counts it twice; the scan page's
     undo takes that back.
 
+    A slot only counts while it holds still: `moving` compares a slot's thumbnail with the one of
+    the frame before, and a slot that changed by STEADY_DIFFERENCE or more (a hand reaching in, a
+    card being put down, a shadow) is frozen for that frame: neither searched nor fed to its
+    tracker, so a hand never passes for a card and a passing shadow does not count a card again.
+    Only a change against the decided card by CHANGED_SLOT_DIFFERENCE releases it, in motion or not.
+
     A sheet lost for a few frames (markers covered by a hand, motion blur) keeps its slots' state:
     while a sheet was seen within LOST_SHEET_FRAMES frames, `sheet_recent` is true and such frames
     are neither searched nor counted (`observe` with no recognitions), so the cards on the sheet do
@@ -206,6 +219,14 @@ class SheetScan:
         """Whether a sheet was in view within the last LOST_SHEET_FRAMES frames."""
         return self._sheet is not None and self._since_sheet < LOST_SHEET_FRAMES
 
+    def moving(self, template: str, slot: int, print_: np.ndarray) -> bool:
+        """Whether the slot changed since the frame before; a slot not seen in the frame before holds still."""
+        state = self._sheet
+        if template != self._template or state is None or slot >= len(state.previous):
+            return False
+        previous = state.previous[slot]
+        return previous is not None and float(np.abs(previous - print_).mean()) >= STEADY_DIFFERENCE
+
     def settled(self, template: str, slot: int, print_: np.ndarray) -> Recognition | None:
         """The last recognition of a slot whose decided card still lies there unchanged, else None."""
         state = self._sheet
@@ -217,20 +238,26 @@ class SheetScan:
         return last if float(np.abs(known - print_).mean()) < SAME_SLOT_DIFFERENCE else None
 
     def observe(self, template: str | None, recognitions: list[Recognition],
-                prints: list[np.ndarray | None] | None = None) -> tuple[list[SlotView], list[SlotDecision]]:
+                prints: list[np.ndarray | None] | None = None,
+                current: list[np.ndarray | None] | None = None,
+                moving: list[np.ndarray | None] | None = None) -> tuple[list[SlotView], list[SlotDecision]]:
         """
         Feeds each slot's tracker with its recognition; returns every slot's state and the decisions
         of this frame. `prints` holds the fingerprint of each slot searched in this frame (None for
-        a slot answered by `settled`). No recognitions mark a frame whose sheet is out of sight.
+        a slot answered by `settled` or skipped as moving), `current` every occupied slot's
+        fingerprint in this frame, for `moving` in the next, and `moving` the fingerprint of each
+        slot in motion (None for the others). No recognitions mark a frame whose sheet is out of sight.
         """
         prints = prints if prints is not None else [None] * len(recognitions)
+        moving = moving if moving is not None else [None] * len(recognitions)
         if template is None:
             self._since_sheet += 1
             if not recognitions:
                 return [], []
-            return self._free.observe(recognitions, prints)
+            return self._free.observe(recognitions, prints, moving)
         self._since_sheet = 0
         if template != self._template or self._sheet is None or len(recognitions) != len(self._sheet.trackers):
             self._template = template
             self._sheet = _Slots(len(recognitions), self._min_margin, gone_frames=1)
-        return self._sheet.observe(recognitions, prints)
+        self._sheet.previous = list(current) if current is not None else [None] * len(recognitions)
+        return self._sheet.observe(recognitions, prints, moving)
