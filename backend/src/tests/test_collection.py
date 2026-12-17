@@ -1,4 +1,5 @@
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -8,9 +9,12 @@ from db.collection import CollectionEntry
 from db.engine import SessionFactory
 from services.card_data import sync_cards
 from services.card_import import import_cards, import_printings
-from tests.auth_client import make_user, signed_in
+from tests.auth_client import app_client as signed_out, make_user, signed_in
 from tests.database import DatabaseTestCase
-from tests.scryfall_fixtures import DELVER, LLANOWAR, SOL_RING, FakeScryfall, oracle_entries, printing_entries
+from tests.scryfall_fixtures import DELVER, GERMAN_ELVES, LLANOWAR, SOL_RING, FakeScryfall, oracle_entries, printing_entries
+
+
+FOREST = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6"
 
 
 class CollectionTest(DatabaseTestCase):
@@ -169,3 +173,42 @@ class CollectionTest(DatabaseTestCase):
             self.assertIsNotNone(session.get(Card, SOL_RING))
             self.assertIsNone(session.get(Card, DELVER))
             self.assertEqual(1, len(session.scalars(select(CollectionEntry)).all()))
+
+    def test_printings_of_a_card_merge_into_one_entry_per_finish(self):
+        box = self.location(self.alice, "Box")
+        self.add(self.alice, SOL_RING, location_id=box, printing_id="11111111-1111-1111-1111-111111111111", quantity=2)
+        self.add(self.alice, SOL_RING, location_id=box, printing_id="22222222-2222-2222-2222-222222222222")
+        self.add(self.alice, SOL_RING, location_id=box, quantity=3)
+        self.add(self.alice, SOL_RING, location_id=box, printing_id="22222222-2222-2222-2222-222222222222", foil=True)
+        self.add(self.alice, SOL_RING, quantity=4, printing_id="11111111-1111-1111-1111-111111111111")
+        response = self.alice.post("/api/collection/merge-printings", json={"oracle_id": SOL_RING, "location_id": box})
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual([(6, False, None), (1, True, None)],
+                         [(entry["quantity"], entry["foil"], entry["printing_id"]) for entry in response.json()])
+        entries = self.alice.get("/api/collection").json()["entries"]
+        self.assertEqual(sorted([(6, False, box, None), (1, True, box, None), (4, False, None, "11111111-1111-1111-1111-111111111111")],
+                                key=str),
+                         sorted([(entry["quantity"], entry["foil"], entry["location_id"], entry["printing_id"]) for entry in entries],
+                                key=str))
+
+    def test_merging_needs_an_own_location_and_keeps_basic_land_printings(self):
+        theirs = self.location(self.bob, "Bob's")
+        response = self.alice.post("/api/collection/merge-printings", json={"oracle_id": SOL_RING, "location_id": theirs})
+        self.assertEqual(404, response.status_code, response.text)
+        with SessionFactory.begin() as session:
+            session.add(Card(oracle_id=FOREST, name="Forest", layout="normal", mana_cost="", mana_value=0,
+                             type_line="Basic Land — Forest", oracle_text="({T}: Add {G}.)", colors=[],
+                             color_identity=["G"], keywords=[], produced_mana=["G"], legalities={},
+                             edhrec_rank=None, updated_at=datetime.now(UTC)))
+        response = self.alice.post("/api/collection/merge-printings", json={"oracle_id": FOREST})
+        self.assertEqual((400, "collection.basicLand"), (response.status_code, response.json()["detail"]))
+        self.assertEqual(401, signed_out().post("/api/collection/merge-printings", json={"oracle_id": SOL_RING}).status_code)
+        for oracle_id, status in (("00000000-0000-0000-0000-000000000000", 404), ("garbage", 404)):
+            response = self.alice.post("/api/collection/merge-printings", json={"oracle_id": oracle_id})
+            self.assertEqual(status, response.status_code, (oracle_id, response.text))
+
+    def test_entries_of_a_german_printing_carry_its_printed_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
+        entry = self.add(self.alice, LLANOWAR, printing_id=GERMAN_ELVES)
+        self.assertEqual(("de", "Elfen von Llanowar", "Llanowar Elves"), (entry["lang"], entry["printed_name"], entry["card"]["name"]))

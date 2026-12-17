@@ -18,6 +18,8 @@ export interface Printing {
     set_name: string
     collector_number: string
     image_normal: string | null
+    lang: string
+    printed_name: string | null
 }
 
 /** A card with everything the detail view shows. */

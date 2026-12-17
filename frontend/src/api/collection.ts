@@ -18,6 +18,8 @@ export interface Entry {
     location: string | null
     printing_id: string | null
     set_code: string | null
+    lang: string | null
+    printed_name: string | null
     updated_at: string
 }
 
@@ -70,6 +72,20 @@ export const changeEntry = (id: number, change: { quantity?: number, location_id
     request<Entry | null>('PATCH', `/collection/${id}`, change)
 
 export const removeEntry = (id: number) => request<void>('DELETE', `/collection/${id}`)
+
+/** Merges a card's entries at a location into one entry without a printing per finish. */
+export const mergePrintings = (oracleId: string, locationId: number | null) =>
+    request<Entry[]>('POST', '/collection/merge-printings', {oracle_id: oracleId, location_id: locationId})
+
+/** Whether a type line is that of a basic land, snow basics and Wastes included, as the backend judges it. */
+export function isBasicLand(typeLine: string): boolean {
+    return typeLine.split('—')[0].includes('Basic') && typeLine.includes('Land')
+}
+
+/** Whether an entry's printing may be dropped by merging: it has one, and basic lands keep theirs to show their artworks. */
+export function canMergePrintings(entry: Pick<Entry, 'printing_id' | 'card'>): boolean {
+    return entry.printing_id !== null && !isBasicLand(entry.card.type_line)
+}
 
 /** Reads a card list; with `apply` its cards are added to the collection. */
 export const importList = (content: string, locationId: number | null, apply: boolean) =>

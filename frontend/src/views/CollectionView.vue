@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import {computed, onMounted, ref, watch} from 'vue'
 import {fetchTags, type Tag} from '../api/cards'
-import {changeEntry, type Entry, fetchCollection, fetchLocations, type Location, removeEntry} from '../api/collection'
+import {
+    canMergePrintings, changeEntry, type Entry, fetchCollection, fetchLocations, type Location, mergePrintings, removeEntry,
+} from '../api/collection'
 import CardDetailModal from '../components/cards/CardDetailModal.vue'
 import ColorIdentityPicker from '../components/cards/ColorIdentityPicker.vue'
 import AddCardModal from '../components/collection/AddCardModal.vue'
@@ -130,6 +132,17 @@ function remove(entry: Entry) {
     })
 }
 
+/** Merges the card's entries at the entry's location into one without a printing, then reloads the list. */
+async function merge(entry: Entry) {
+    try {
+        await mergePrintings(entry.card.oracle_id, entry.location_id)
+        await refresh()
+        toast.add({title: t('collection.merged', {name: entry.card.name}), color: 'success'})
+    } catch (failure) {
+        toast.add({title: errorMessage(failure), color: 'error'})
+    }
+}
+
 watch(text, () => {
     clearTimeout(debounce)
     debounce = setTimeout(() => void load(), 250)
@@ -195,11 +208,13 @@ onMounted(async () => {
                class="h-10 w-14 shrink-0 rounded-sm object-cover"/>
           <span class="flex min-w-0 flex-col">
             <span class="truncate font-medium">
-              {{ entry.card.name }}
+              {{ entry.printed_name ?? entry.card.name }}
               <UBadge v-if="entry.foil" size="sm" color="warning" variant="subtle" :label="t('collection.foil')"/>
-              <span v-if="entry.set_code" class="text-xs text-muted">({{ entry.set_code.toUpperCase() }})</span>
+              <span v-if="entry.set_code" class="text-xs text-muted">({{ entry.set_code.toUpperCase() }}<template v-if="entry.lang && entry.lang !== 'en'"> · {{ entry.lang.toUpperCase() }}</template>)</span>
             </span>
-            <span class="truncate text-xs text-muted">{{ entry.card.type_line }}</span>
+            <span class="truncate text-xs text-muted">
+              <template v-if="entry.printed_name">{{ entry.card.name }} · </template>{{ entry.card.type_line }}
+            </span>
           </span>
         </button>
         <div class="w-44">
@@ -213,6 +228,8 @@ onMounted(async () => {
           <UButton icon="i-lucide-plus" size="sm" color="neutral" variant="outline" :aria-label="t('collection.more')"
                    @click="setQuantity(entry, entry.quantity + 1)"/>
         </div>
+        <UButton v-if="canMergePrintings(entry)" icon="i-lucide-combine" size="sm" color="neutral" variant="ghost"
+                 :aria-label="t('collection.mergePrintings')" :title="t('collection.mergePrintings')" @click="merge(entry)"/>
         <UButton icon="i-lucide-trash-2" size="sm" color="error" variant="ghost" :aria-label="t('collection.remove')"
                  @click="remove(entry)"/>
       </li>

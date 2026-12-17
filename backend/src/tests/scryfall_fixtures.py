@@ -45,6 +45,31 @@ def oracle_entries() -> list[dict]:
     ]
 
 
+GERMAN_ELVES = "6a6a6a6a-6a6a-6a6a-6a6a-6a6a6a6a6a6a"
+GERMAN_DELVER = "7a7a7a7a-7a7a-7a7a-7a7a-7a7a7a7a7a7a"
+
+
+def all_printing_entries() -> list[dict]:
+    """
+    All printings in every language, as Scryfall's `all_cards` holds them: the default printings
+    plus a German Llanowar Elves, a German Delver of Secrets (names on its faces) and a Japanese
+    Sol Ring.
+    """
+    return printing_entries() + [
+        {"id": GERMAN_ELVES, "oracle_id": LLANOWAR, "name": "Llanowar Elves", "printed_name": "Elfen von Llanowar",
+         "layout": "normal", "set": "m19", "set_name": "Core Set 2019", "collector_number": "314", "lang": "de",
+         "released_at": "2018-07-13", "games": ["paper"], "image_uris": {"normal": "https://img/m19-elves-de.jpg"}},
+        {"id": GERMAN_DELVER, "oracle_id": DELVER, "name": "Delver of Secrets // Insectile Aberration",
+         "layout": "transform", "set": "isd", "set_name": "Innistrad", "collector_number": "51", "lang": "de",
+         "released_at": "2011-09-30", "games": ["paper"],
+         "card_faces": [{"printed_name": "Geheimnissucher", "image_uris": {"normal": "https://img/isd-delver-de.jpg"}},
+                        {"printed_name": "Insektenartige Monstrosität"}]},
+        {"id": "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a", "oracle_id": SOL_RING, "name": "Sol Ring", "printed_name": "ソル・リング",
+         "layout": "normal", "set": "c21", "set_name": "Commander 2021", "collector_number": "263", "lang": "ja",
+         "released_at": "2021-04-23", "games": ["paper"], "image_uris": {"normal": "https://img/c21-ja.jpg"}},
+    ]
+
+
 def printing_entries() -> list[dict]:
     """
     Printings: two of Sol Ring, one each of Llanowar Elves and Delver of Secrets, a digital-only one
@@ -102,8 +127,9 @@ class FakeScryfall:
                 {"type": "unique_artwork", key: f"https://data.scryfall.io/artwork{suffix}"},
                 {"type": "oracle_cards", key: f"https://data.scryfall.io/oracle{suffix}"},
                 {"type": "default_cards", key: f"https://data.scryfall.io/default{suffix}"},
+                {"type": "all_cards", key: f"https://data.scryfall.io/all{suffix}"},
             ]})
-        files = {"/oracle": oracle_entries, "/default": printing_entries}
+        files = {"/oracle": oracle_entries, "/default": printing_entries, "/all": all_printing_entries}
         for prefix, entries in files.items():
             if url.path == f"{prefix}.json":
                 return httpx.Response(200, content=json.dumps(entries()).encode())

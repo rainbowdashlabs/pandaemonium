@@ -24,9 +24,14 @@ class Issue:
     params: dict = field(default_factory=dict)
 
 
+def is_basic_type_line(type_line: str) -> bool:
+    """Whether a type line is that of a basic land, snow basics and Wastes included."""
+    return "Basic" in type_line.split("—")[0] and "Land" in type_line
+
+
 def is_basic_land(card: Card) -> bool:
     """Whether the card is a basic land, snow basics and Wastes included."""
-    return "Basic" in card.type_line.split("—")[0] and "Land" in card.type_line
+    return is_basic_type_line(card.type_line)
 
 
 def copy_limit(card: Card, format_limit: int) -> int | None:

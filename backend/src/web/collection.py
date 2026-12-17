@@ -9,7 +9,8 @@ from sqlalchemy.exc import IntegrityError
 from db.cards import Card, Printing
 from db.collection import CollectionEntry, Location
 from services.card_list import CardMatcher, parse_list
-from services.collection import MAX_QUANTITY, CollectionRejected, add_cards, add_many, change_entry, own_entry, own_location
+from services.collection import MAX_QUANTITY, CollectionRejected, add_cards, add_many, change_entry, merge_printings, own_entry, own_location
+from services.deck_rules import is_basic_land
 from services.ids import as_uuid
 from web.auth import CurrentUser, DatabaseSession
 from web.cards import CardSummary, identity_condition, name_condition, parse_uuid, tag_condition
@@ -40,6 +41,8 @@ class EntryView(BaseModel):
     location: str | None
     printing_id: str | None
     set_code: str | None
+    lang: str | None = None
+    printed_name: str | None = None
     updated_at: datetime
 
 
@@ -55,6 +58,11 @@ class NewEntry(BaseModel):
     location_id: int | None = None
     printing_id: str | None = None
     foil: bool = False
+
+
+class PrintingMerge(BaseModel):
+    oracle_id: str
+    location_id: int | None = None
 
 
 class EntryChange(BaseModel):
@@ -151,6 +159,8 @@ def _entry_view(entry: CollectionEntry, card: Card, location: Location | None, p
     return EntryView(id=entry.id, card=CardSummary.of(card), quantity=entry.quantity, foil=entry.foil,
                      location_id=entry.location_id, location=location.name if location else None,
                      printing_id=entry.printing_id, set_code=printing.set_code if printing else None,
+                     lang=printing.lang if printing else None,
+                     printed_name=printing.printed_name if printing else None,
                      updated_at=entry.updated_at)
 
 
@@ -228,6 +238,28 @@ def change_collection_entry(entry_id: int, change: EntryChange, user: CurrentUse
     return _entry_view(result, session.get(Card, result.oracle_id),
                        session.get(Location, result.location_id) if result.location_id else None,
                        session.get(Printing, result.printing_id) if result.printing_id else None)
+
+
+@router.post("/collection/merge-printings")
+def merge_collection_printings(merge: PrintingMerge, user: CurrentUser, session: DatabaseSession) -> list[EntryView]:
+    """
+    Merges a card's entries at one location into one entry without a printing per finish. Basic
+    lands are refused: their printings are kept to show which artworks one owns. A scan booking the
+    same card at that moment can collide with the merge; that answers 409, to be tried again.
+    """
+    card = session.get(Card, parse_uuid(merge.oracle_id))
+    if card is None:
+        raise HTTPException(status_code=404, detail="card.notFound")
+    if is_basic_land(card):
+        raise HTTPException(status_code=400, detail="collection.basicLand")
+    try:
+        entries = merge_printings(session, user.id, card.oracle_id, merge.location_id)
+    except CollectionRejected as rejected:
+        raise _rejected(rejected)
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="collection.conflict")
+    location = session.get(Location, merge.location_id) if merge.location_id else None
+    return [_entry_view(entry, card, location, None) for entry in entries]
 
 
 @router.delete("/collection/{entry_id}", status_code=204)

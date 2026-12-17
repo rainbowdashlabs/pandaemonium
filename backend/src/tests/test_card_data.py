@@ -17,8 +17,8 @@ from services.jobs import JobKind, JobRunner, RunStatus
 from services.scryfall import Scryfall
 from services.tag_catalogue import TagDefinition, TagKind
 from tests.database import DatabaseTestCase
-from tests.scryfall_fixtures import (ARENA_ONLY, DELVER, LLANOWAR, PLAYTEST, SOL_RING, TOKEN, FakeScryfall,
-                                     oracle_entries, printing_entries)
+from tests.scryfall_fixtures import (ARENA_ONLY, DELVER, GERMAN_DELVER, GERMAN_ELVES, LLANOWAR, PLAYTEST, SOL_RING,
+                                     TOKEN, FakeScryfall, oracle_entries, printing_entries)
 
 
 class CardImportTest(DatabaseTestCase):
@@ -39,6 +39,35 @@ class CardImportTest(DatabaseTestCase):
         self.assertEqual(1.0, cards[SOL_RING].mana_value)
         printings = self.session.scalars(select(Printing.set_code).order_by(Printing.set_code)).all()
         self.assertEqual(["c21", "isd", "lea", "m19"], printings)
+
+    def test_further_languages_import_their_printings_with_printed_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
+        self.assertEqual({"cards": 3, "printings": 6}, result)
+        rows = self.session.execute(select(Printing.scryfall_id, Printing.lang, Printing.printed_name)
+                                    .where(Printing.lang != "en")).all()
+        self.assertEqual({(GERMAN_ELVES, "de", "Elfen von Llanowar"),
+                          (GERMAN_DELVER, "de", "Geheimnissucher // Insektenartige Monstrosität")}, set(rows))
+        english = self.session.scalars(select(Printing.printed_name).where(Printing.lang == "en")).all()
+        self.assertEqual({None}, set(english))
+
+    def test_dropping_a_language_removes_its_unused_printings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory), ["en", "de"])
+            fake = FakeScryfall()
+            self.assertEqual({"cards": 3, "printings": 4}, sync_cards(SessionFactory, fake.client(), Path(directory)))
+        self.assertEqual({"en"}, set(self.session.scalars(select(Printing.lang))))
+        self.assertTrue(any(request.url.path.startswith("/default") for request in fake.requests))
+        self.assertFalse(any(request.url.path.startswith("/all") for request in fake.requests))
+
+    def test_printings_without_a_scan_get_no_image(self):
+        entries = printing_entries()
+        entries[0]["image_status"] = "placeholder"
+        import_cards(self.session, oracle_entries())
+        import_printings(self.session, entries)
+        images = dict(self.session.execute(select(Printing.scryfall_id, Printing.image_normal)).all())
+        self.assertIsNone(images[entries[0]["id"]])
+        self.assertIsNotNone(images[entries[1]["id"]])
 
     def test_the_older_json_array_files_still_import(self):
         self.assertEqual({"cards": 3, "printings": 4}, self.import_all(FakeScryfall(json_lines=False)))

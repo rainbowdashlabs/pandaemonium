@@ -9,6 +9,7 @@ from web.collection import router as collection_router
 from web.decks import router as decks_router
 from web.recognition import router as recognition_router
 from web.scan import router as scan_router
+from web.templates import router as templates_router
 
 router = APIRouter()
 
@@ -22,5 +23,6 @@ api.include_router(decks_router)
 api.include_router(recognition_router)
 api.include_router(scan_router)
 api.include_router(builder_router)
+api.include_router(templates_router)
 
 router.include_router(api)

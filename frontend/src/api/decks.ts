@@ -1,3 +1,4 @@
+import type {ScanSource} from '../components/scan/scanSocket'
 import type {CardSummary} from './cards'
 import {request, requestText} from './client'
 
@@ -70,6 +71,22 @@ export const moveDeckCard = (id: number, oracleId: string, source: Board, target
 
 export const importDeckList = (id: number, content: string, apply: boolean, replace: boolean) =>
     request<DeckImportResult>('POST', `/decks/${id}/import`, {content, apply, replace})
+
+/** A card put into a deck by the scan: its entry at the deck's location, and where the copy came from (null if added). */
+export interface DeckScanResult {
+    entry_id: number
+    quantity: number
+    set_code: string | null
+    source: ScanSource | null
+}
+
+/** Puts a card picked from the scan's review list into the deck, as a scan would. */
+export const scanIntoDeck = (id: number, oracleId: string, printingId: string | null, fromStock: boolean) =>
+    request<DeckScanResult>('POST', `/decks/${id}/scan`, {oracle_id: oracleId, printing_id: printingId, from_stock: fromStock})
+
+/** Takes back one card scanned into the deck: one copy less there and the copy back where it came from. */
+export const undoDeckScan = (id: number, entryId: number, source: ScanSource | null) =>
+    request<void>('POST', `/decks/${id}/scan-undo`, {entry_id: entryId, source})
 
 /** The deck as a text list with sections. */
 export const exportDeck = (id: number) => requestText('GET', `/decks/${id}/export`)

@@ -20,6 +20,7 @@ Postgres database with the [pgvector](https://github.com/pgvector/pgvector) exte
 | `CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from elsewhere |
 | `LOG_FORMAT` | `json` in the image | `json` writes ECS JSON lines to stdout |
 | `CARD_SYNC_HOURS` | `24` | How often cards and printings are imported from Scryfall; `0` switches it off |
+| `CARD_LANGUAGES` | `en,de` | Languages whose printings are imported (English always): their images join the recognition index, so cards in those languages are recognised, and their printed names are searchable. More than English reads Scryfall's `all_cards` file (a few GB) instead of `default_cards`; the first image run after adding a language takes hours. Printings that exist only in a language not listed (some Japanese promos) are left out; printings without a scan of their own are not indexed. Removing a language removes its printings unless a collection names them |
 | `TAG_SYNC_HOURS` | `168` | How often roles and mechanics are fetched from Scryfall's search; `0` switches it off |
 | `IMAGE_SYNC_HOURS` | `24` | How often printings without an image embedding are added to the recognition index; `0` switches it off |
 | `EMBEDDING_MODEL` | `Qdrant/Unicom-ViT-B-32` | fastembed image model of the recognition index; another model must also make 512-number vectors, and changing it rebuilds the index, during which scans find few cards |
@@ -60,6 +61,25 @@ The scan page streams camera frames over a WebSocket (`/api/scan`) and adds each
 in front of the camera to the collection; a card counts again only after it left the picture.
 Browsers allow the camera only on HTTPS or on localhost, and the proxy must pass WebSocket upgrades
 through (Traefik does by default).
+
+For steadier results, print a scan sheet (scan page → "Vorlage drucken", at 100 %): ArUco markers
+locate the sheet and its card slots exactly, and its white, grey and black patches balance the
+colours of every frame. The single sheet holds one card, the grid six (landscape); on the grid
+each slot counts its own card, so six cards can be laid down, counted, and swapped for the next six. The scan page's
+setup mode checks distance, tilt, sharpness, light and glare on an empty sheet before scanning.
+Single sheets printed before the colour patches moved between the markers still work, but without
+colour balance; print a new one.
+
+Scans book cards without a printing by default, so reprints with the same artwork share one entry;
+the scan page's "Druck merken" switch (remembered per browser) books the most similar printing
+instead. Basic lands always keep their printing, to show which artworks one owns. In the
+collection, "Drucke zusammenfassen" merges a card's entries at one location into one without a
+printing (foil stays apart).
+
+The scan page can scan into a deck instead of a location: each card goes onto the deck's main
+board and to a location of the deck's own (made on first use, named after the deck). With "Aus dem
+Fundus nehmen" (on by default) a copy already in the collection, outside every deck's location, is
+moved there instead of adding a new one; undo puts it back.
 
 To measure recognition on your own photos, put them into a folder, each named after the card it
 shows (`Sol Ring.jpg`, `Sol Ring (2).jpg`), and run
