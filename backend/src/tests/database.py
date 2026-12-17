@@ -1,4 +1,7 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from sqlalchemy import text
 
@@ -37,7 +40,10 @@ def truncate_all() -> None:
 
 
 class DatabaseTestCase(unittest.TestCase):
-    """A test on a freshly migrated database whose tables are empty at the start of every test."""
+    """
+    A test on a freshly migrated database whose tables are empty at the start of every test, with
+    a data folder of its own (scan captures and the like never reach the real one).
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -46,6 +52,11 @@ class DatabaseTestCase(unittest.TestCase):
     def setUp(self):
         truncate_all()
         self.session = SessionFactory()
+        self._data = tempfile.TemporaryDirectory()
+        self._data_dir = mock.patch.object(settings, "data_dir", Path(self._data.name))
+        self._data_dir.start()
 
     def tearDown(self):
         self.session.close()
+        self._data_dir.stop()
+        self._data.cleanup()

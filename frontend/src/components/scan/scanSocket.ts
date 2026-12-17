@@ -35,7 +35,7 @@ export interface FrameMessage {
     template: string | null
     slots: ScanSlot[]
     added: { slot: number, entry_id: number, quantity: number, set_code: string | null, foil: boolean, card: ScanCard, source: ScanSource | null }[]
-    reviews: { slot: number, review_id: string, candidates: ScanCard[] }[]
+    reviews: { slot: number, review_id: string, capture_id: string | null, candidates: ScanCard[] }[]
 }
 
 /** One check of the camera setup on an empty scan sheet. */

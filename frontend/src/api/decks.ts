@@ -81,8 +81,10 @@ export interface DeckScanResult {
 }
 
 /** Puts a card picked from the scan's review list into the deck, as a scan would. */
-export const scanIntoDeck = (id: number, oracleId: string, printingId: string | null, fromStock: boolean, foil = false) =>
-    request<DeckScanResult>('POST', `/decks/${id}/scan`, {oracle_id: oracleId, printing_id: printingId, from_stock: fromStock, foil})
+export const scanIntoDeck = (id: number, oracleId: string, printingId: string | null, fromStock: boolean, foil = false,
+                             captureId: string | null = null) =>
+    request<DeckScanResult>('POST', `/decks/${id}/scan`,
+        {oracle_id: oracleId, printing_id: printingId, from_stock: fromStock, foil, capture_id: captureId})
 
 /** Takes back one card scanned into the deck: one copy less there and the copy back where it came from. */
 export const undoDeckScan = (id: number, entryId: number, source: ScanSource | null) =>

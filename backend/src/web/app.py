@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from web.admin import router as admin_router
 from web.auth import router as auth_router
 from web.builder import router as builder_router
+from web.captures import router as captures_router
 from web.card_data import router as card_data_router
 from web.cards import router as cards_router
 from web.collection import router as collection_router
@@ -25,6 +26,7 @@ api.include_router(recognition_router)
 api.include_router(scan_router)
 api.include_router(pairing_router)
 api.include_router(builder_router)
+api.include_router(captures_router)
 api.include_router(templates_router)
 
 router.include_router(api)

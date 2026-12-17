@@ -105,6 +105,7 @@ class NameCheckTest(DatabaseTestCase):
         result, reader = self.refine("Elfen von Llanowar", Recognition(None, [ELVES_EN, RING], 0.2))
         self.assertEqual(1, reader.reads)
         self.assertEqual((GERMAN_ELVES, 0.2), (result.candidates[0].printing_id, result.margin))
+        self.assertEqual(("Elfen von Llanowar", 1.0), (result.read_name, result.name_similarity))
 
     def test_a_clearly_read_title_overrules_a_certain_image(self):
         result, _ = self.refine("Sol Ring", Recognition(None, [ELVES_EN, RING], 0.2))
@@ -149,4 +150,6 @@ class NameCheckTest(DatabaseTestCase):
 
     def test_an_unclear_name_leaves_the_result(self):
         original = Recognition(None, [ELVES_EN, RING], 0.01)
-        self.assertEqual(original, self.refine("xqzv", original)[0])
+        result = self.refine("xqzv", original)[0]
+        self.assertEqual((original.candidates, original.margin), (result.candidates, result.margin))
+        self.assertEqual(("xqzv", 0.9, None), (result.read_name, result.read_confidence, result.name_similarity))

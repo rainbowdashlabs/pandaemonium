@@ -21,6 +21,7 @@ export interface Entry {
     lang: string | null
     printed_name: string | null
     price_eur: number | null
+    capture_id: string | null
     updated_at: string
 }
 
@@ -66,7 +67,7 @@ export const fetchCollection = (query: CollectionQuery) =>
     request<EntryPage>('GET', `/collection?${searchParams(query)}`)
 
 export const addToCollection = (entry: {
-    oracle_id: string, quantity: number, location_id: number | null, foil: boolean, printing_id?: string,
+    oracle_id: string, quantity: number, location_id: number | null, foil: boolean, printing_id?: string, capture_id?: string,
 }) => request<Entry>('POST', '/collection', entry)
 
 /** Changes quantity or location; quantity 0 removes the entry and returns null. */

@@ -12,6 +12,7 @@ import {
     type SetupMessage,
 } from '../components/scan/scanSocket'
 import {type DeckSummary, fetchDecks, scanIntoDeck, undoDeckScan} from '../api/decks'
+import {dismissCapture, supersedeCapture} from '../api/captures'
 import {useCameraScan} from '../composables/cameraScan'
 import {usePhonePairing} from '../composables/phonePairing'
 import {phonePageUrl, targetMessage} from '../api/pairing'
@@ -135,8 +136,10 @@ function handle(message: ScanMessage) {
     }
     board.see(message.slots.map((slot, index) => ({place: placeOf(onSheet, message.slots.length, index), status: slot.status})))
     for (const review of message.reviews) {
-        reviews.value = board.add(reviews.value, {id: review.review_id, candidates: review.candidates,
+        const result = board.add(reviews.value, {id: review.review_id, captureId: review.capture_id, candidates: review.candidates,
             locationId: location.value, deckId: deck.value, place: placeOf(onSheet, message.slots.length, review.slot)})
+        reviews.value = result.reviews
+        if (result.replaced?.captureId) void supersedeCapture(result.replaced.captureId).catch(() => undefined)
     }
     if (sound.value && audio && message.added.length) beep(audio)
     else if (sound.value && audio && message.reviews.length) beep(audio, 440, 0.2)
@@ -164,15 +167,16 @@ async function undo(entry: Added) {
 }
 
 /** Books one card picked by hand like a scan: into the deck (taken from the stock if wanted) or into the collection at the location; returns whether it worked. */
-async function book(card: ScanCard, printingId: string | null, locationId: number | null, deckId: number | null): Promise<boolean> {
+async function book(card: ScanCard, printingId: string | null, locationId: number | null, deckId: number | null,
+                    captureId: string | null = null): Promise<boolean> {
     try {
         if (deckId !== null) {
-            const result = await scanIntoDeck(deckId, card.oracle_id, printingId, fromStock.value, foil.value)
+            const result = await scanIntoDeck(deckId, card.oracle_id, printingId, fromStock.value, foil.value, captureId)
             added.value.unshift({entryId: result.entry_id, quantity: result.quantity, card, setCode: result.set_code,
                 foil: foil.value, deckId, source: result.source, undone: false})
         } else {
             const entry = await addToCollection({oracle_id: card.oracle_id, quantity: 1, location_id: locationId,
-                foil: foil.value, printing_id: printingId ?? undefined})
+                foil: foil.value, printing_id: printingId ?? undefined, capture_id: captureId ?? undefined})
             added.value.unshift({entryId: entry.id, quantity: entry.quantity, card, setCode: entry.set_code, foil: entry.foil,
                 deckId: null, source: null, undone: false})
         }
@@ -187,13 +191,15 @@ async function book(card: ScanCard, printingId: string | null, locationId: numbe
 /** Books the card picked in a review like a scan, at the review's location or into its deck. */
 async function choose(review: Review, card: ScanCard) {
     const printingId = keepPrinting.value || card.basic_land ? card.printing_id : null
-    if (await book(card, printingId, review.locationId, review.deckId)) {
+    if (await book(card, printingId, review.locationId, review.deckId, review.captureId)) {
         reviews.value = reviews.value.filter(other => other.id !== review.id)
     }
 }
 
+/** Drops a review the scan could not decide, keeping its capture labelled as none of these. */
 function dismiss(review: Review) {
     reviews.value = reviews.value.filter(other => other.id !== review.id)
+    if (review.captureId) void dismissCapture(review.captureId).catch(() => undefined)
 }
 
 /** Sets how the open socket books cards to the switches. */
