@@ -56,14 +56,16 @@ def _deck_location_ids(session: Session, user_id: int) -> set[int]:
     return set(session.scalars(select(Deck.location_id).where(Deck.user_id == user_id, Deck.location_id.is_not(None))))
 
 
-def _stock_entry(session: Session, user_id: int, oracle_id: str, printing_id: str | None) -> CollectionEntry | None:
+def _stock_entry(session: Session, user_id: int, oracle_id: str, printing_id: str | None,
+                 foil: bool) -> CollectionEntry | None:
     """
-    A copy of the card in the user's stock, outside every deck's location: of the same printing
-    if there is one, else the largest entry. Locked, so two scans do not take the same last copy.
+    A copy of the card in the same finish in the user's stock, outside every deck's location: of
+    the same printing if there is one, else the largest entry. Locked, so two scans do not take
+    the same last copy.
     """
     excluded = _deck_location_ids(session, user_id)
     entries = session.scalars(select(CollectionEntry).where(
-        CollectionEntry.user_id == user_id, CollectionEntry.oracle_id == oracle_id,
+        CollectionEntry.user_id == user_id, CollectionEntry.oracle_id == oracle_id, CollectionEntry.foil == foil,
         CollectionEntry.location_id.is_(None) | CollectionEntry.location_id.not_in(excluded or {-1}),
     ).order_by(CollectionEntry.quantity.desc(), CollectionEntry.id).with_for_update()).all()
     same = [entry for entry in entries if printing_id is not None and entry.printing_id == printing_id]
@@ -71,17 +73,18 @@ def _stock_entry(session: Session, user_id: int, oracle_id: str, printing_id: st
 
 
 def scan_into_deck(session: Session, user_id: int, deck: Deck, oracle_id: str, printing_id: str | None,
-                   from_stock: bool) -> DeckScan:
+                   from_stock: bool, foil: bool = False) -> DeckScan:
     """
     Puts one copy of a scanned card into the deck's main board and its copy at the deck's location.
-    With `from_stock` the copy is taken from the stock (any location that belongs to no deck) when
+    The copy is foil when `foil` is set. With `from_stock` it is taken from the stock (any location
+    that belongs to no deck, a copy in the same finish) when
     the stock holds one, keeping that copy's printing and finish; otherwise it is added anew.
     """
     location = deck_location(session, deck)
     change_card(session, deck, oracle_id, "main", 1)
-    source_entry = _stock_entry(session, user_id, oracle_id, printing_id) if from_stock else None
+    source_entry = _stock_entry(session, user_id, oracle_id, printing_id, foil) if from_stock else None
     if source_entry is None:
-        return DeckScan(add_cards(session, user_id, oracle_id, 1, location.id, printing_id), None)
+        return DeckScan(add_cards(session, user_id, oracle_id, 1, location.id, printing_id, foil), None)
     source = Source(source_entry.location_id, source_entry.printing_id, source_entry.foil)
     if source_entry.quantity <= 1:
         session.delete(source_entry)

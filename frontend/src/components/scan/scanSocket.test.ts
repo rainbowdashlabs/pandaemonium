@@ -12,8 +12,8 @@ describe('scan socket helpers', () => {
     })
 
     it('sets the booking by message', () => {
-        expect(JSON.parse(scanSettings(true, false))).toEqual({printing: 'keep', stock: 'add'})
-        expect(JSON.parse(scanSettings(false, true))).toEqual({printing: 'none', stock: 'take'})
+        expect(JSON.parse(scanSettings(true, false))).toEqual({printing: 'keep', stock: 'add', foil: 'no'})
+        expect(JSON.parse(scanSettings(false, true, true))).toEqual({printing: 'none', stock: 'take', foil: 'yes'})
     })
 
     it('puts the guide in the centre in card proportions', () => {

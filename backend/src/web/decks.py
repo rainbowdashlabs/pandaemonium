@@ -255,6 +255,7 @@ class DeckScanPick(BaseModel):
     oracle_id: str
     printing_id: str | None = None
     from_stock: bool = True
+    foil: bool = False
 
 
 class DeckScanResult(BaseModel):
@@ -279,7 +280,7 @@ def scan_into_deck_route(deck_id: int, pick: DeckScanPick, user: CurrentUser, se
         raise HTTPException(status_code=400, detail="collection.printing")
     try:
         scanned = scan_into_deck(session, user.id, deck, card.oracle_id, printing.scryfall_id if printing else None,
-                                 pick.from_stock)
+                                 pick.from_stock, pick.foil)
     except DeckRejected as rejected:
         raise _rejected(rejected)
     except CollectionRejected as rejected:

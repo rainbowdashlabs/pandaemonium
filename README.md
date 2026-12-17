@@ -75,7 +75,8 @@ colour balance; print a new one.
 
 Scans book cards without a printing by default, so reprints with the same artwork share one entry;
 the scan page's "Druck merken" switch (remembered per browser) books the most similar printing
-instead. Basic lands always keep their printing, to show which artworks one owns. In the
+instead. Basic lands always keep their printing, to show which artworks one owns. A webcam cannot
+tell foil reliably, so the "Foil" switch books scanned and picked cards as foil while it is on. In the
 collection, "Drucke zusammenfassen" merges a card's entries at one location into one without a
 printing (foil stays apart).
 

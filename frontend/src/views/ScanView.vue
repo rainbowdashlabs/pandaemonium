@@ -25,6 +25,7 @@ interface Added {
     quantity: number
     card: ScanCard
     setCode: string | null
+    foil: boolean
     deckId: number | null
     source: ScanSource | null
     undone: boolean
@@ -37,6 +38,7 @@ const location = ref<number | null>(null)
 const deck = ref<number | null>(null)
 const decks = ref<DeckSummary[]>([])
 const fromStock = ref(true)
+const foil = ref(false)
 const targetItems = computed(() => [
     {label: t('scan.toCollection'), value: 'collection'},
     ...decks.value.map(entry => ({label: t('scan.toDeck', {name: entry.name}), value: String(entry.id)})),
@@ -62,7 +64,7 @@ const addedCount = computed(() => added.value.filter(entry => !entry.undone).len
 
 const camera = useCameraScan(video, {
     url: () => scanUrl(window.location, {locationId: location.value, deckId: deck.value, mode: mode.value}),
-    opened: send => send(scanSettings(keepPrinting.value, fromStock.value)),
+    opened: send => send(scanSettings(keepPrinting.value, fromStock.value, foil.value)),
     answered: message => handle(message as ScanMessage),
 })
 const {running, status, torchAvailable, torch} = camera
@@ -74,7 +76,7 @@ function toggleTorch() {
 const phone = usePhonePairing({
     opened: send => {
         send(targetMessage(location.value, deck.value))
-        send(scanSettings(keepPrinting.value, fromStock.value))
+        send(scanSettings(keepPrinting.value, fromStock.value, foil.value))
     },
     answered: message => handle(message as ScanMessage),
     ended: () => toast.add({title: t('scan.pairingEnded'), color: 'warning'}),
@@ -128,7 +130,7 @@ function handle(message: ScanMessage) {
     draw(slotOutlines(message.slots, onSheet), message.width, message.height, !onSheet)
     for (const card of message.added) {
         added.value.unshift({entryId: card.entry_id, quantity: card.quantity, card: card.card, setCode: card.set_code,
-            deckId: deck.value, source: card.source, undone: false})
+            foil: card.foil, deckId: deck.value, source: card.source, undone: false})
         for (const entry of added.value) if (entry.entryId === card.entry_id) entry.quantity = card.quantity
     }
     board.see(message.slots.map((slot, index) => ({place: placeOf(onSheet, message.slots.length, index), status: slot.status})))
@@ -161,19 +163,18 @@ async function undo(entry: Added) {
     }
 }
 
-/** Books the card picked in a review like a scan: into the collection at the review's location, or into its deck. */
 /** Books one card picked by hand like a scan: into the deck (taken from the stock if wanted) or into the collection at the location; returns whether it worked. */
 async function book(card: ScanCard, printingId: string | null, locationId: number | null, deckId: number | null): Promise<boolean> {
     try {
         if (deckId !== null) {
-            const result = await scanIntoDeck(deckId, card.oracle_id, printingId, fromStock.value)
+            const result = await scanIntoDeck(deckId, card.oracle_id, printingId, fromStock.value, foil.value)
             added.value.unshift({entryId: result.entry_id, quantity: result.quantity, card, setCode: result.set_code,
-                deckId, source: result.source, undone: false})
+                foil: foil.value, deckId, source: result.source, undone: false})
         } else {
             const entry = await addToCollection({oracle_id: card.oracle_id, quantity: 1, location_id: locationId,
-                foil: false, printing_id: printingId ?? undefined})
-            added.value.unshift({entryId: entry.id, quantity: entry.quantity, card, setCode: entry.set_code, deckId: null,
-                source: null, undone: false})
+                foil: foil.value, printing_id: printingId ?? undefined})
+            added.value.unshift({entryId: entry.id, quantity: entry.quantity, card, setCode: entry.set_code, foil: entry.foil,
+                deckId: null, source: null, undone: false})
         }
         if (sound.value && audio) beep(audio)
         return true
@@ -197,15 +198,15 @@ function dismiss(review: Review) {
 
 /** Sets how the open socket books cards to the switches. */
 function sendSettings() {
-    camera.send(scanSettings(keepPrinting.value, fromStock.value))
-    phone.send(scanSettings(keepPrinting.value, fromStock.value))
+    camera.send(scanSettings(keepPrinting.value, fromStock.value, foil.value))
+    phone.send(scanSettings(keepPrinting.value, fromStock.value, foil.value))
 }
 
 watch(keepPrinting, value => {
     saveKeepPrinting(value)
     sendSettings()
 })
-watch(fromStock, () => sendSettings())
+watch([fromStock, foil], () => sendSettings())
 
 watch([location, deck, mode], () => {
     if (running.value) connect()
@@ -263,6 +264,7 @@ onBeforeUnmount(() => {
                  :label="mode === 'setup' ? t('scan.toScan') : t('scan.toSetup')" @click="mode = mode === 'setup' ? 'scan' : 'setup'"/>
         <UButton to="/scannen/vorlage" icon="i-lucide-printer" color="neutral" variant="outline" :label="t('templates.link')"/>
         <USwitch v-model="keepPrinting" :label="t('scan.keepPrinting')" :description="t('scan.keepPrintingHint')"/>
+        <USwitch v-model="foil" :label="t('scan.foil')" :description="t('scan.foilHint')"/>
         <USwitch v-if="deck !== null" v-model="fromStock" :label="t('scan.fromStock')" :description="t('scan.fromStockHint')"/>
         <UButton v-if="torchAvailable" :icon="torch ? 'i-lucide-flashlight' : 'i-lucide-flashlight-off'"
                  color="neutral" variant="ghost" :aria-label="t('scan.torch')" :aria-pressed="torch"
@@ -292,6 +294,9 @@ onBeforeUnmount(() => {
         <canvas ref="overlay" class="pointer-events-none absolute inset-0 h-full w-full"/>
         <div v-if="running && best" class="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-sm text-white">
           {{ shownName(best) }}
+        </div>
+        <div v-if="foil && (running || phoneConnected)" class="absolute right-2 top-2 rounded bg-warning px-2 py-1 text-sm font-semibold text-inverted">
+          {{ t('scan.foilOn') }}
         </div>
         <div v-if="phoneConnected" class="absolute left-2 top-2 rounded bg-black/70 px-2 py-1 text-sm text-white">
           {{ t('scan.phoneFilming') }}
@@ -343,7 +348,9 @@ onBeforeUnmount(() => {
               <img v-if="entry.card.image_normal" :src="entry.card.image_normal" alt="" class="h-12 rounded-sm"/>
               <span class="flex min-w-0 grow flex-col">
                 <span class="truncate font-medium">{{ shownName(entry.card) }}</span>
-                <span v-if="entry.setCode" class="text-xs text-muted">{{ entry.setCode.toUpperCase() }}</span>
+                <span v-if="entry.setCode || entry.foil" class="text-xs text-muted">
+                  {{ [entry.setCode?.toUpperCase(), entry.foil ? t('collection.foil') : null].filter(Boolean).join(' · ') }}
+                </span>
               </span>
               <UButton v-if="!entry.undone" size="sm" color="neutral" variant="ghost" icon="i-lucide-undo-2"
                        :aria-label="t('scan.undo')" @click="undo(entry)"/>
