@@ -138,6 +138,94 @@ the list (its copy at the deck's location goes to no location), a card too many 
 from the stock, and a difference accepted as it is. The deck's page keeps the checks with their
 outcome.
 
+### Card feeder
+
+`hardware/card-feeder/` holds a 3D-printed card feeder for the scan page. A stack of cards goes
+into the shaft. Each press of the lever moves the bottom card into the field and the card from the
+field over an edge into the drawer. A phone lying on top of the light hood is the camera.
+
+The feeder's deck carries the app's `feeder` scan template: markers 20–23 and colour patches, at
+the height where the cards lie. The scan page finds it like a printed sheet; it is not on the print
+page. Everything is built from parameters by `build_feeder.py`, a Blender script:
+`blender -b -P hardware/card-feeder/build_feeder.py` rebuilds the parts and writes the print files
+to `hardware/card-feeder/print/`. The deck's geometry comes from `sheet.json`, which
+`python -m cli feeder-sheet` (in `backend/src`) prints from the template, and a test keeps the two
+equal.
+
+**Printing** (Bambu P2S with AMS, 0.2 mm layers; every file is already in its printing position):
+
+| File | Filament | Count | Note |
+|---|---|---|---|
+| `base.3mf` | grey, white, black PLA or PETG | 1 | deck on a textured plate (a smooth plate makes it glossy) |
+| `hood.3mf` | white PETG, translucent PETG (lips) | 1 | top plate on the bed |
+| `lever.stl` | PETG | 1 | arm needs support |
+| `pinion_feed.stl`, `pinion_field.stl`, `freewheel_feed.stl`, `freewheel_field.stl` | PETG | 1 each | the pawls must flex: no PLA |
+| `hub_feed.stl`, `hub_field.stl` | PLA or PETG | 2 each | |
+| `tyre_feed.stl`, `tyre_field.stl` | TPU 95A | 2 each | |
+| `brake_field.stl` | TPU 95A | 1 | |
+| `shaft.stl`, `bracket.stl`, `drawer.stl`, `spacer_field.stl`, `spacer_pivot.stl` | PLA or PETG | 1 each | |
+| `back_plate_unsleeved.stl` | PLA or PETG | 1 | stands as a thin wall: brim recommended |
+| `gate_unsleeved.stl`, `guide_unsleeved_*.stl` | PLA or PETG | 1 set | cards without sleeves (with the back plate) |
+| `gate_sleeved.stl`, `guide_sleeved_*.stl` | PLA or PETG | 1 set | cards in sleeves |
+| `insert_pixel7.stl` | PLA or PETG | 1 | phone insert |
+
+Bambu Studio loads each 3MF as one object with its parts, but without their filaments: assign
+them per part. `base` is the grey body, `base_2` the white inlays, `base_3` the black ones; `hood`
+is the white body and `hood_2` the translucent lips.
+
+**Bought parts:**
+- 6 × 623ZZ bearings;
+- M3 threaded rod: 142 mm (feed axle) and 168 mm (field axle);
+- M3 screws:
+  - 1 × M3×22 for the lever's pivot;
+  - 3 × M3×10 and 4 × M3×18 with low heads (DIN 7984) for the bracket and the hood's posts;
+- M3 nuts: about 20 plain ones and 3 with a nylon insert (DIN 985);
+- 2 dowel pins, 3 × 5 mm (or pieces of 3 mm rod), for the phone insert;
+- a rubber band of about 40 mm;
+- a USB COB LED strip: 5 V, 4000 K, CRI ≥ 90, 8 mm wide, with an inline dimmer. About 56 cm of it go around the hood.
+
+**Assembly:**
+- **Base:** the nuts drop into slots from the base's open bottom. Where two screws share a slot, put in the upper nut first, then hold the lower one at its hole (on a screwdriver tip) while starting its screw.
+- **Bearings:** press them into the blocks and the front bosses.
+- **Feed axle (W1):**
+  - feed hubs with their tyres, each locked between two nuts;
+  - inside the drum on the front: the freewheel hub with its nylon insert nut;
+  - then the feed pinion, held by a nut.
+- **Field axle (W2):**
+  - field hubs with their tyres;
+  - in front of the boss: the TPU brake washer, pressed on by a nylon insert nut. Tighten it just until the wheel no longer turns back while the lever returns; more only makes the lever heavier;
+  - then the spacer, the field pinion and its freewheel hub with a nylon insert nut.
+- **Bracket and lever:**
+  - screw the bracket to the front wall;
+  - fit the lever:
+    1. press its two bearings in, with the spacer between them;
+    2. turn the feed pinion so that the locking saddle in its drum points down and to the right (half past four, seen from the front). In any other position the lever's locking arc jams against the drum at the end of a press;
+    3. slide the lever, at rest, onto the pivot screw;
+  - hook the rubber band between the lever's hook and the bracket's anchor.
+- **Hood:**
+  - glue the LED strip to the hood walls' inner faces behind the lips, LEDs facing inward. The cable leaves through the notch in the back wall;
+  - screw the posts to the base's back wall.
+- **Phone:** lay the insert on the hood with the dowels and put the phone in it screen up, camera end towards the lever.
+
+**Use:**
+- Cards without sleeves take the `unsleeved` gate, guides and back plate. Cards in sleeves take the `sleeved` gate and guides, without the back plate.
+- Each press moves the next card into the field; the scan page picks it up as from a printed sheet.
+- The shaft's outer long side has a window down to a recess in the base, to take the stack out again; the drawer runs on guide ribs and has a slot in its front to reach the cards.
+- The drums hang 0.8 mm above the table, so the feeder needs a flat surface.
+
+**Another phone:** measure it and set `PHONE` in `build_feeder.py`:
+- length and width;
+- the lens centre from the camera end and from the left edge, seen from the back with the camera end up;
+- the camera bar's position and depth;
+- the lens window's diameter.
+
+Then build again. `insert_pins` stops the build if the dowels do not fit the phone.
+
+**To watch in the first print:**
+- the feed drum's wall at the locking saddle (0.8 mm outside the ratchet's valleys);
+- whether the pawls click reliably;
+- whether the next card stays in the shaft. The tuning figure for that is `FEED_SECTOR_TEETH`.
+
 ### Deck analysis
 
 The analysis checks a deck against targets kept in `backend/src/config/analysis.toml`:

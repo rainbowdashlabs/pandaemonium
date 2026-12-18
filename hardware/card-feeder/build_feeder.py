@@ -5,11 +5,14 @@ Coordinates follow the scan sheet: x to the right, y downward on the sheet (Blen
 z up from the table. The deck's top surface carries the markers and colour patches of the app's
 feeder template (read from sheet.json) at the height the cards lie, all to the right of the
 shaft so the stack never hides them; `python -m cli feeder-sheet` in backend/src prints
-sheet.json anew. Run it inside Blender (`blender -b -P build_feeder.py`, or exec through the MCP).
+sheet.json anew. Run it inside Blender (`blender -b -P build_feeder.py`, or exec through the MCP);
+run as a script it also writes the printable files to print/.
 """
 
 import json
 import math
+import struct
+import zipfile
 from pathlib import Path
 
 import bmesh
@@ -46,6 +49,9 @@ UNSLEEVED_LANE = 89.0
 SHAFT_X = (-2.0, 73.0)
 SHAFT_WALL = 4.0
 SHAFT_HEIGHT = 60.0
+GRIP_WIDTH = 60.0
+GRIP_BRIDGE = 6.0
+GRIP_RECESS_REACH = 8.0
 GATE_X = (68.0, 71.0)
 GATE_THICKNESS = 2.2
 GATE_GROOVE = 1.5
@@ -62,8 +68,11 @@ PIN_LENGTH = 2.2
 SHAFT_PINS_X = (6.0, 52.0)
 GUIDE_PINS_X = (90.0, 105.0)
 DRAWER_X = (143.2, 218.0)
-DRAWER_WALL = 1.6
+DRAWER_WALL = 2.4
+GUIDE_RIB = (1.0, 10.0)
 DRAWER_CLEARANCE = 0.3
+DRAWER_SLOT = 34.0
+DRAWER_LEDGE = (80.0, 6.0, 11.0)
 FIT = 0.2
 
 CAMERA_HEIGHT = 135.0
@@ -119,7 +128,8 @@ LEVER_CORE_RADIUS = 28.9
 LEVER_ARM_CORE_RADIUS = 26.5
 HOOK_LENGTH = 4.0
 DRUM_RADIUS = 12.5
-DRUM_LENGTH = 5.5
+DRUM_LENGTH = 6.5
+DRUM_FLOOR = 1.0
 RATCHET_TEETH = 24
 RATCHET_TIP_RADIUS = 9.6
 RATCHET_VALLEY_RADIUS = 10.6
@@ -353,6 +363,7 @@ def build_base() -> list[bpy.types.Object]:
     drive_base_additions(base)
     hood_base_additions(base)
     cut(base, cutter("drop_chamfer", drop_chamfer()))
+    cut(base, cutter("grip_recess", grip_recess()))
     keep_own_material(base)
     keep_own_material(white)
     return [base, white, black]
@@ -443,7 +454,9 @@ def build_shaft() -> list[bpy.types.Object]:
     """
     The input shaft: back wall and side walls standing on the deck, open at the top for loading
     and at the bottom where the cards lie on the deck and the feed wheel. Grooves at its front take
-    the gate insert, which is the shaft's front wall.
+    the gate insert, which is the shaft's front wall. The back wall has a window GRIP_WIDTH wide
+    from the deck up to a bridge of GRIP_BRIDGE at the top, over a recess in the base (`grip_window`),
+    so the stack can be taken out again, down to its bottom card.
     """
     (low_wall, high_wall) = wall_ys()
     top = DECK_TOP + SHAFT_HEIGHT
@@ -454,8 +467,28 @@ def build_shaft() -> list[bpy.types.Object]:
     groove_x = (centre - GATE_THICKNESS / 2 - FIT, centre + GATE_THICKNESS / 2 + FIT)
     cut(shaft, cutter("gate_groove", box(groove_x, (low_wall[1] - GATE_GROOVE - FIT, high_wall[0] + GATE_GROOVE + FIT),
                                          (DECK_TOP - 1, top + 1))))
+    cut(shaft, cutter("grip", grip_window((SHAFT_X[0] - 1, SHAFT_X[0] + SHAFT_WALL + 1), DECK_TOP - 1)))
     add_pins(shaft, [position for position in pin_positions() if position[0] in SHAFT_PINS_X])
     return [shaft]
+
+
+def grip_window(x: tuple[float, float], bottom: float) -> bmesh.types.BMesh:
+    """
+    The opening at the shaft's outer long side: GRIP_WIDTH wide around the track's middle, from
+    `bottom` up to GRIP_BRIDGE below the shaft's top, through x.
+    """
+    y = (TRACK_CENTRE_Y - GRIP_WIDTH / 2, TRACK_CENTRE_Y + GRIP_WIDTH / 2)
+    return box(x, y, (bottom, DECK_TOP + SHAFT_HEIGHT - GRIP_BRIDGE))
+
+
+def grip_recess() -> bmesh.types.BMesh:
+    """
+    The recess in the base under the grip window: GRIP_RECESS_REACH into the deck from its outer
+    edge, through the deck plate and the outer wall down to the table, so the fingers get under the
+    bottom card and the upside-down print has no long bridge there.
+    """
+    y = (TRACK_CENTRE_Y - GRIP_WIDTH / 2, TRACK_CENTRE_Y + GRIP_WIDTH / 2)
+    return box((BASE_X[0] - 1, BASE_X[0] + GRIP_RECESS_REACH), y, (-1.0, DECK_TOP + 1))
 
 
 def build_gate(mode: str) -> list[bpy.types.Object]:
@@ -493,7 +526,8 @@ def build_back_plate() -> list[bpy.types.Object]:
     """
     The unsleeved cards' back plate: it hangs over the shaft's back wall and moves the stack
     BACK_PLATE forward, so the unsleeved stack has as little play against the gate's spacer as the
-    sleeved stack has against its gate, and the first card rests where the following ones do.
+    sleeved stack has against its gate, and the first card rests where the following ones do. It
+    has the shaft's grip window too.
     """
     low, high = lane("sleeved")
     inner = SHAFT_X[0] + SHAFT_WALL
@@ -502,6 +536,7 @@ def build_back_plate() -> list[bpy.types.Object]:
     join(plate, mesh_object("_back_plate_hook", box((SHAFT_X[0] - 1.6 - FIT, inner), (low + FIT, high - FIT), (top + FIT, top + 2))))
     join(plate, mesh_object("_back_plate_lip", box((SHAFT_X[0] - 1.6 - FIT, SHAFT_X[0] - FIT), (low + FIT, high - FIT),
                                                     (top - 8, top + 2))))
+    cut(plate, cutter("grip", grip_window((SHAFT_X[0] - 3, inner + BACK_PLATE + 1), DECK_TOP - 1)))
     return [plate]
 
 
@@ -529,8 +564,10 @@ def build_guides(mode: str) -> list[bpy.types.Object]:
 def build_drawer() -> list[bpy.types.Object]:
     """
     The output drawer under the deck's edge: cards tip over the edge into it. Its back wall ends
-    below the foot of the deck's bevel, so a card slides off the bevel without catching on it, and
-    a handle at the right pulls it out.
+    below the foot of the deck's bevel, so a card slides off the bevel without catching on it. A
+    V-groove along each side runs on the rib of the base's rail. Its front has a slot down to the
+    floor to reach the cards, and on either side of it a pull ledge whose underside slopes at 45°
+    so it prints without support.
     """
     y = (OUTPUT_Y[0] + DRAWER_CLEARANCE, OUTPUT_Y[1] - DRAWER_CLEARANCE)
     top = DECK_TOP - 0.5
@@ -539,18 +576,50 @@ def build_drawer() -> list[bpy.types.Object]:
                                             (y[0] + DRAWER_WALL, y[1] - DRAWER_WALL), (DRAWER_WALL, top + 1))))
     cut(drawer, cutter("drawer_back_top", box((DRAWER_X[0] - 1, DRAWER_X[0] + DRAWER_WALL + 0.5), (y[0] - 1, y[1] + 1),
                                               (DECK_TOP - DROP_CHAMFER - 0.5, top + 1))))
-    join(drawer, mesh_object("_drawer_handle", box((DRAWER_X[1], DRAWER_X[1] + 4), (TRACK_CENTRE_Y - 12, TRACK_CENTRE_Y + 12),
-                                                    (top - 8, top - 2))))
+    width, reach, ledge_top = DRAWER_LEDGE
+    front = DRAWER_X[1] - 0.1
+    ledge = [(front, ledge_top - reach - 2), (front + reach, ledge_top - 2), (front + reach, ledge_top), (front, ledge_top)]
+    join(drawer, mesh_object("_drawer_ledge", extrude_xz(ledge, (TRACK_CENTRE_Y - width / 2, TRACK_CENTRE_Y + width / 2))))
+    cut(drawer, cutter("drawer_slot", box((DRAWER_X[1] - DRAWER_WALL - 1, DRAWER_X[1] + reach + 1),
+                                          (TRACK_CENTRE_Y - DRAWER_SLOT / 2, TRACK_CENTRE_Y + DRAWER_SLOT / 2),
+                                          (DRAWER_WALL, top + 1))))
+    for side, face in (("low", y[0]), ("high", y[1])):
+        cut(drawer, cutter(f"drawer_groove_{side}", extrude_yz(guide_profile(face, 1 if side == "low" else -1, 0.3),
+                                                               (DRAWER_X[0] - 1, DRAWER_X[1] + reach + 1))))
     return [drawer]
 
 
+def guide_profile(face: float, inward: int, clearance: float) -> list[tuple[float, float]]:
+    """
+    The drawer guide's 45° V profile in (sheet y, z) at a side face, reaching GUIDE_RIB[0] (plus
+    `clearance`) in the direction `inward` around the height GUIDE_RIB[1]: the rib on the base's
+    rail, or with clearance the groove in the drawer.
+    """
+    depth, middle = GUIDE_RIB[0] + clearance, GUIDE_RIB[1]
+    back = face - inward * 0.1
+    return [(back, middle - depth - 0.1), (face + inward * depth, middle), (back, middle + depth + 0.1)]
+
+
+def extrude_yz(outline: list[tuple[float, float]], x: tuple[float, float]) -> bmesh.types.BMesh:
+    """A solid from an outline of (sheet y, z) points, spanning x."""
+    mesh = bmesh.new()
+    face = mesh.faces.new([mesh.verts.new((x[0], -y, z)) for y, z in outline])
+    extruded = bmesh.ops.extrude_face_region(mesh, geom=[face])
+    for vertex in (element for element in extruded["geom"] if isinstance(element, bmesh.types.BMVert)):
+        vertex.co.x = x[1]
+    bmesh.ops.recalc_face_normals(mesh, faces=list(mesh.faces))
+    return mesh
+
+
 def base_additions(base: bpy.types.Object) -> None:
-    """Pin holes for the shaft and the guides, and the drawer's side rails with their end stops."""
+    """Pin holes for the shaft and the guides, and the drawer's side rails with their guide ribs and end stops."""
     for index, (x, y) in enumerate(pin_positions()):
         cut(base, cutter(f"pin_hole_{index}", cylinder(x, y, (DECK_TOP - DECK_PLATE - 1, DECK_TOP + 1), PIN_HOLE_DIAMETER)))
     rail_x = (OUTPUT_EDGE_X - 1.6, BASE_X[1] - WALL)
     for side, rail_y in (("low", (OUTPUT_Y[0] - DRAWER_WALL, OUTPUT_Y[0])), ("high", (OUTPUT_Y[1], OUTPUT_Y[1] + DRAWER_WALL))):
         join(base, mesh_object(f"_drawer_rail_{side}", box(rail_x, rail_y, (0.0, DECK_TOP - DECK_PLATE + 0.1))))
+        face, inward = (OUTPUT_Y[0], 1) if side == "low" else (OUTPUT_Y[1], -1)
+        join(base, mesh_object(f"_drawer_rib_{side}", extrude_yz(guide_profile(face, inward, 0.0), rail_x)))
         stop_y = (OUTPUT_Y[0] - 0.1, OUTPUT_Y[0] + 2) if side == "low" else (OUTPUT_Y[1] - 2, OUTPUT_Y[1] + 0.1)
         join(base, mesh_object(f"_drawer_stop_{side}", box((OUTPUT_EDGE_X - 1.6, OUTPUT_EDGE_X), stop_y,
                                                             (0.0, DECK_TOP - DECK_PLATE + 0.1))))
@@ -916,7 +985,8 @@ def add_hook(target: bpy.types.Object, at: tuple[float, float], face: float) -> 
 def build_pinions() -> list[bpy.types.Object]:
     """
     The pinions with their freewheels: each pinion turns freely on its rod and carries a drum with
-    saw teeth inside; a hub locked on the rod by a nylon insert nut in its blind hex pocket carries
+    saw teeth inside and a floor of DRUM_FLOOR that joins it to the gear; a hub locked on the rod by
+    a nylon insert nut in its blind hex pocket carries
     the staggered pawls. The feed pinion's drum opens towards the base, the field pinion's outward.
     The feed pinion's drum has a saddle where the lever's locking arc holds it after its teeth ran out;
     the saddle sits SADDLE_OFFSET further on, because the teeth find their way back in from that side.
@@ -934,14 +1004,14 @@ def build_pinions() -> list[bpy.types.Object]:
         join(pinion, mesh_object("_drum", extrude_xz(circle_outline(centre, DRUM_RADIUS, 96), drum_y)))
         cut(pinion, axle_hole("pinion_bore", centre, (drum_y[0] - 1, plane[1] + 1) if kind == "feed"
                               else (plane[0] - 1, drum_y[1] + 1), ROD_CLEARANCE + 0.2))
-        inside = (drum_y[0] - 1, drum_y[1]) if kind == "feed" else (drum_y[0], drum_y[1] + 1)
+        inside = (drum_y[0] - 1, drum_y[1] - DRUM_FLOOR) if kind == "feed" else (drum_y[0] + DRUM_FLOOR, drum_y[1] + 1)
         cut(pinion, cutter("drum_inside", extrude_xz(ratchet_outline(centre), inside)))
         if kind == "feed":
             saddle = polar(centre, GEAR_MODULE * (SECTOR_TEETH + PINION_TEETH) / 2,
                            facing + FEED_PINION_STOP + SADDLE_OFFSET)
             cut(pinion, cutter("saddle", extrude_xz(circle_outline(saddle, LOCK_RADIUS + LOCK_CLEARANCE, 192),
                                                     (LOCK_PLANE[0] - 0.3, drum_y[1] + 0.01))))
-        hub_y = (drum_y[0] + 0.2, drum_y[1] - 0.2)
+        hub_y = (inside[0] + 1.2, inside[1] - 0.2) if kind == "feed" else (inside[0] + 0.2, inside[1] - 1.2)
         hub = mesh_object(f"freewheel_{kind}", extrude_xz(circle_outline(centre, PAWL_ROOT_RADIUS + 0.4, 48), hub_y))
         for root_angle in pawl_roots():
             join(hub, mesh_object("_pawl", extrude_xz(pawl_outline(centre, root_angle), hub_y)))
@@ -1252,6 +1322,144 @@ def render_phone_view(path: str, height: float = CAMERA_HEIGHT, card: tuple[floa
         bpy.data.objects.remove(card, do_unlink=True)
 
 
+PRINT_GROUPS = {
+    "base": (("base", "base_white", "base_black"), (180.0, 0.0, 0.0)),
+    "hood": (("hood", "hood_lips"), (180.0, 0.0, 0.0)),
+}
+PRINT_TURNS = {
+    "shaft": (180.0, 0.0, 0.0), "guide_unsleeved_low": (180.0, 0.0, 0.0), "guide_unsleeved_high": (180.0, 0.0, 0.0),
+    "guide_sleeved_low": (180.0, 0.0, 0.0), "guide_sleeved_high": (180.0, 0.0, 0.0),
+    "gate_unsleeved": (0.0, 90.0, 0.0), "gate_sleeved": (0.0, 90.0, 0.0), "back_plate_unsleeved": (180.0, 0.0, 0.0),
+    "lever": (-90.0, 0.0, 0.0), "bracket": (-90.0, 0.0, 0.0), "pinion_feed": (90.0, 0.0, 0.0),
+    "pinion_field": (-90.0, 0.0, 0.0), "freewheel_feed": (90.0, 0.0, 0.0), "freewheel_field": (-90.0, 0.0, 0.0),
+    "spacer_field": (90.0, 0.0, 0.0), "spacer_pivot": (90.0, 0.0, 0.0), "brake_field": (90.0, 0.0, 0.0),
+}
+PRINT_DUPLICATES = ("hub_feed_1", "hub_field_1", "tyre_feed_1", "tyre_field_1")
+
+
+def printable_mesh(part: bpy.types.Object, turn: tuple[float, float, float]) -> bpy.types.Mesh:
+    """A copy of the part's mesh in world space, turned (degrees about x, y, z) into its printing position."""
+    data = part.data.copy()
+    data.transform(part.matrix_world)
+    data.transform(mathutils.Euler([math.radians(angle) for angle in turn]).to_matrix().to_4x4())
+    return data
+
+
+def settle(meshes: list[bpy.types.Mesh]) -> None:
+    """Moves meshes together so they stand on z 0, centred on the origin, as a slicer expects them."""
+    points = [vertex.co for data in meshes for vertex in data.vertices]
+    low = mathutils.Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points)))
+    high = mathutils.Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
+    shift = mathutils.Matrix.Translation((-(low.x + high.x) / 2, -(low.y + high.y) / 2, -low.z))
+    for data in meshes:
+        data.transform(shift)
+
+
+def triangles(data: bpy.types.Mesh) -> list[tuple[tuple[float, float, float], ...]]:
+    """
+    The mesh's triangles as rounded corner points, in a fixed order (each starting at its smallest
+    corner, keeping the winding, then sorted), so the same geometry always writes the same file.
+    Slivers whose corners round onto each other are left out, so the written mesh stays closed.
+    """
+    mesh = bmesh.new()
+    mesh.from_mesh(data)
+    bmesh.ops.triangulate(mesh, faces=list(mesh.faces))
+    result = []
+    for face in mesh.faces:
+        corners = [tuple(round(value, 4) + 0.0 for value in vertex.co) for vertex in face.verts]
+        if len(set(corners)) < 3:
+            continue
+        start = corners.index(min(corners))
+        result.append(tuple(corners[start:] + corners[:start]))
+    mesh.free()
+    return sorted(result)
+
+
+def write_stl(path: Path, data: bpy.types.Mesh) -> None:
+    """Writes a mesh as binary STL in millimetres."""
+    faces = triangles(data)
+    with path.open("wb") as file:
+        file.write(b"pandaemonium card feeder".ljust(80, b" "))
+        file.write(struct.pack("<I", len(faces)))
+        for a, b, c in faces:
+            normal = (mathutils.Vector(b) - mathutils.Vector(a)).cross(mathutils.Vector(c) - mathutils.Vector(a)).normalized()
+            file.write(struct.pack("<3f", *normal))
+            for corner in (a, b, c):
+                file.write(struct.pack("<3f", *corner))
+            file.write(b"\0\0")
+
+
+def write_3mf(path: Path, parts: list[tuple[str, bpy.types.Mesh, str]]) -> None:
+    """
+    Writes one 3MF object made of several parts, each with its filament colour, so a slicer loads
+    them as one multi-colour print and only the filaments have to be assigned.
+    """
+    colours = sorted({colour for _, _, colour in parts})
+
+    def hex_colour(colour: str) -> str:
+        """The filament's display colour as sRGB hex, as slicers show it."""
+        return "#" + "".join(f"{round(channel ** (1 / 2.2) * 255):02X}" for channel in FILAMENTS[colour]["colour"][:3])
+
+    resources = ['<basematerials id="1">'] + [f'<base name="{colour}" displaycolor="{hex_colour(colour)}"/>' for colour in colours]
+    resources.append("</basematerials>")
+    components = []
+    for index, (name, data, colour) in enumerate(parts, start=2):
+        faces = triangles(data)
+        points = sorted({corner for face in faces for corner in face})
+        number = {point: position for position, point in enumerate(points)}
+        vertices = "".join(f'<vertex x="{x:.4f}" y="{y:.4f}" z="{z:.4f}"/>' for x, y, z in points)
+        triangle_list = "".join(f'<triangle v1="{number[a]}" v2="{number[b]}" v3="{number[c]}"/>' for a, b, c in faces)
+        resources.append(f'<object id="{index}" name="{name}" type="model" pid="1" pindex="{colours.index(colour)}">'
+                         f"<mesh><vertices>{vertices}</vertices><triangles>{triangle_list}</triangles></mesh></object>")
+        components.append(f'<component objectid="{index}"/>')
+    assembly = len(parts) + 2
+    resources.append(f'<object id="{assembly}" name="{path.stem}" type="model"><components>{"".join(components)}</components></object>')
+    model = ('<?xml version="1.0" encoding="UTF-8"?>'
+             '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+             f'<resources>{"".join(resources)}</resources><build><item objectid="{assembly}"/></build></model>')
+    content_types = ('<?xml version="1.0" encoding="UTF-8"?>'
+                     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                     '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+    relations = ('<?xml version="1.0" encoding="UTF-8"?>'
+                 '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                 '<Relationship Target="/3D/3dmodel.model" Id="rel0" '
+                 'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, text in (("[Content_Types].xml", content_types), ("_rels/.rels", relations), ("3D/3dmodel.model", model)):
+            archive.writestr(zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0)), text, zipfile.ZIP_DEFLATED)
+
+
+def export_parts(folder: Path) -> list[Path]:
+    """
+    Writes every printed part in its printing position: the multi-colour base and hood as 3MF,
+    everything else as binary STL (one file for each kind of part; the README lists how many).
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    written = []
+    grouped = {name for names, _ in PRINT_GROUPS.values() for name in names}
+    for group, (names, turn) in PRINT_GROUPS.items():
+        meshes = [printable_mesh(bpy.data.objects[name], turn) for name in names]
+        settle(meshes)
+        path = folder / f"{group}.3mf"
+        write_3mf(path, [(name, data, bpy.data.objects[name].data.materials[0].name.removeprefix("filament_"))
+                         for name, data in zip(names, meshes)])
+        written.append(path)
+        for data in meshes:
+            bpy.data.meshes.remove(data)
+    for part in bpy.data.objects:
+        if part.type != "MESH" or part.name in grouped or part.name in PRINT_DUPLICATES or part.name.startswith("_"):
+            continue
+        lying = part.name.startswith(("hub", "tyre"))
+        data = printable_mesh(part, PRINT_TURNS.get(part.name, (90.0, 0.0, 0.0) if lying else (0.0, 0.0, 0.0)))
+        settle([data])
+        path = folder / f"{part.name.removesuffix('_0')}.stl"
+        write_stl(path, data)
+        bpy.data.meshes.remove(data)
+        written.append(path)
+    return written
+
+
 def clear_scene() -> None:
     for item in list(bpy.data.objects):
         bpy.data.objects.remove(item, do_unlink=True)
@@ -1282,3 +1490,4 @@ def build() -> dict[str, list[bpy.types.Object]]:
 
 if __name__ == "__main__":
     build()
+    export_parts(HERE / "print")
