@@ -24,6 +24,7 @@ DECK_PLATE = 2.5
 WALL = 2.4
 INLAY_DEPTH = 0.6
 CELL_OVERLAP = 0.02
+QUIET_ZONE_CELLS = 3
 
 BASE_X = (-2.0, 214.0)
 BASE_Y = (36.0, 212.0)
@@ -157,17 +158,30 @@ STOP_DEPTH = 6.0
 WHEEL_SLOT_CLEARANCE = 0.5
 FIELD_SLOT_CLEARANCE = 0.25
 
-COLOURS = {"white": (0.92, 0.92, 0.9, 1.0), "black": (0.02, 0.02, 0.02, 1.0), "grey": (0.18, 0.18, 0.18, 1.0),
-           "tpu": (0.05, 0.05, 0.06, 1.0), "translucent": (0.85, 0.9, 0.95, 1.0)}
+FILAMENTS = {
+    "white": {"colour": (0.85, 0.85, 0.83, 1.0), "roughness": 0.55},
+    "grey": {"colour": (0.18, 0.18, 0.18, 1.0), "roughness": 0.55},
+    "black": {"colour": (0.015, 0.015, 0.015, 1.0), "roughness": 0.5},
+    "translucent": {"colour": (0.95, 0.96, 0.97, 1.0), "roughness": 0.35, "transmission": 0.85},
+    "tpu": {"colour": (0.03, 0.03, 0.035, 1.0), "roughness": 0.8},
+}
 
 
 def material(colour: str) -> bpy.types.Material:
-    """The flat material of one filament colour, made once and kept at the current colour."""
+    """
+    The material of one of the filaments the feeder prints with (white, grey, black and
+    translucent PETG or PLA, black TPU), made once and kept at its FILAMENTS settings: matte
+    plastic, the translucent one letting light through like frosted PETG.
+    """
+    settings = FILAMENTS[colour]
     made = bpy.data.materials.get(f"filament_{colour}") or bpy.data.materials.new(f"filament_{colour}")
     shader = next(node for node in made.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
-    shader.inputs["Base Color"].default_value = COLOURS[colour]
-    shader.inputs["Roughness"].default_value = 0.9
-    made.diffuse_color = COLOURS[colour]
+    shader.inputs["Base Color"].default_value = settings["colour"]
+    shader.inputs["Roughness"].default_value = settings["roughness"]
+    shader.inputs["IOR"].default_value = 1.57
+    shader.inputs["Transmission Weight"].default_value = settings.get("transmission", 0.0)
+    made.diffuse_color = settings["colour"][:3] + ((0.5,) if settings.get("transmission") else (1.0,))
+    made.surface_render_method = "BLENDED" if settings.get("transmission") else "DITHERED"
     return made
 
 
@@ -222,16 +236,18 @@ def cutter(name: str, mesh: bmesh.types.BMesh) -> bpy.types.Object:
     return mesh_object(f"_cut_{name}", mesh)
 
 
-def cells_solid(name: str, cells: list[tuple[float, float, float]], top: float, depth: float,
+def cells_solid(name: str, cells: list[tuple[float, ...]], top: float, depth: float,
                 colour: str) -> bpy.types.Object:
     """
-    Square cells (sheet x, sheet y, size) as one solid from `top - depth` to `top`. Each cell is a
-    hair (CELL_OVERLAP) larger and all are united, so cells meeting only at a corner join through a
-    small overlap instead of a pinched edge, and the deck cut around them stays manifold too.
+    Cells (sheet x, sheet y, width and, for a rectangle, height) as one solid from `top - depth` to
+    `top`. Each cell is a hair (CELL_OVERLAP) larger and all are united, so cells meeting only at a
+    corner join through a small overlap instead of a pinched edge, and the deck cut around them
+    stays manifold too.
     """
     mesh = bmesh.new()
-    for x, y, size in cells:
-        cell = box((x - CELL_OVERLAP, x + size + CELL_OVERLAP), (y - CELL_OVERLAP, y + size + CELL_OVERLAP),
+    for x, y, width, *rest in cells:
+        height = rest[0] if rest else width
+        cell = box((x - CELL_OVERLAP, x + width + CELL_OVERLAP), (y - CELL_OVERLAP, y + height + CELL_OVERLAP),
                    (top - depth, top))
         cell_mesh = bpy.data.meshes.new("_cell")
         cell.to_mesh(cell_mesh)
@@ -258,6 +274,22 @@ def marker_cells() -> list[tuple[float, float, float]]:
         cells += [(rect["x"] + column * size, rect["y"] + row * size, size)
                   for row, values in enumerate(rows) for column, black in enumerate(values) if black]
     return cells
+
+
+def marker_fields() -> list[tuple[float, float, float, float]]:
+    """
+    Each marker with a white quiet zone of QUIET_ZONE_CELLS cells around it, as rectangles on the
+    sheet, cut off a millimetre inside the deck's edges. Against the grey deck the detector needs
+    this wider white margin than on paper.
+    """
+    fields = []
+    for marker in SHEET["markers"]:
+        rect = marker["rect"]
+        margin = QUIET_ZONE_CELLS * rect["width"] / len(marker["cells"])
+        x0, x1 = max(rect["x"] - margin, BASE_X[0] + 1), min(rect["x"] + rect["width"] + margin, BASE_X[1] - 1)
+        y0, y1 = max(rect["y"] - margin, BASE_Y[0] + 1), min(rect["y"] + rect["width"] + margin, BASE_Y[1] - 1)
+        fields.append((x0, y0, x1 - x0, y1 - y0))
+    return fields
 
 
 def patch(name: str) -> tuple[float, float, float]:
@@ -302,24 +334,28 @@ def drop_chamfer() -> bmesh.types.BMesh:
 def build_base() -> list[bpy.types.Object]:
     """
     The base: an open box whose top plate is the deck, printed upside down so the markers and
-    patches lie on the build plate. The output bay is open to the right for the drawer.
+    patches lie on the build plate. The base is grey, so the deck itself is the grey patch; white
+    inlays carry each marker with its quiet zone and form the white patch, black inlays the
+    markers' cells and the black patch. The output bay is open to the right for the drawer.
     """
-    base = mesh_object("base", box(BASE_X, BASE_Y, (0.0, DECK_TOP)))
+    base = mesh_object("base", box(BASE_X, BASE_Y, (0.0, DECK_TOP)), "grey")
     cut(base, cutter("cavity", box((BASE_X[0] + WALL, BASE_X[1] - WALL), (BASE_Y[0] + WALL, BASE_Y[1] - WALL),
                                    (-1.0, DECK_TOP - DECK_PLATE))))
     cut(base, cutter("output", box((OUTPUT_EDGE_X, BASE_X[1] + 1), OUTPUT_Y, (-1.0, DECK_TOP + 1))))
     for index, slot in enumerate(wheel_slots()):
         cut(base, cutter(f"wheel_slot_{index}", slot))
+    white = cells_solid("base_white", marker_fields() + [patch("white")], DECK_TOP, INLAY_DEPTH, "white")
     black = cells_solid("base_black", marker_cells() + [patch("black")], DECK_TOP, INLAY_DEPTH, "black")
-    grey = cells_solid("base_grey", [patch("grey")], DECK_TOP, INLAY_DEPTH, "grey")
+    cut(white, black, keep_tool=True)
+    cut(base, white, keep_tool=True)
     cut(base, black, keep_tool=True)
-    cut(base, grey, keep_tool=True)
     base_additions(base)
     drive_base_additions(base)
     hood_base_additions(base)
     cut(base, cutter("drop_chamfer", drop_chamfer()))
     keep_own_material(base)
-    return [base, black, grey]
+    keep_own_material(white)
+    return [base, white, black]
 
 
 def join(target: bpy.types.Object, tool: bpy.types.Object) -> None:
