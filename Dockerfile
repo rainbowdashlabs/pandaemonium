@@ -28,6 +28,7 @@ COPY backend/src/ ./src/
 COPY --from=frontend-build /app/dist ./static/
 
 ENV DATA_DIR=/data \
+    HF_HOME=/data/huggingface \
     LOG_FORMAT=json \
     FORWARDED_ALLOW_IPS="*"
 RUN mkdir -p /data \
