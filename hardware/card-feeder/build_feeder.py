@@ -158,7 +158,7 @@ WHEEL_SLOT_CLEARANCE = 0.5
 FIELD_SLOT_CLEARANCE = 0.25
 
 COLOURS = {"white": (0.92, 0.92, 0.9, 1.0), "black": (0.02, 0.02, 0.02, 1.0), "grey": (0.18, 0.18, 0.18, 1.0),
-           "tpu": (0.05, 0.05, 0.06, 1.0)}
+           "tpu": (0.05, 0.05, 0.06, 1.0), "translucent": (0.85, 0.9, 0.95, 1.0)}
 
 
 def material(colour: str) -> bpy.types.Material:
@@ -1064,14 +1064,15 @@ def hood_base_additions(base: bpy.types.Object) -> None:
 
 def build_hood() -> list[bpy.types.Object]:
     """
-    The light hood with the phone's stand, printed in one piece from translucent PETG, top plate on
-    the bed. Its top plate carries the phone at CAMERA_HEIGHT above the deck, with an opening
-    under the lens; two posts behind the base hold it and are screwed to the base's back wall
-    (where they reach into the hood, they stop below the light channel).
-    The walls end HOOD_CLEARANCE above the deck, outside the camera's view of the markers and the
-    field. Inside along the top runs the light channel: the COB strip is glued to the walls'
-    inner faces with its LEDs facing inward, behind a translucent lip, so its light spreads
-    through the hood from all four sides and never shines straight onto a card.
+    The light hood with the phone's stand, printed in one piece with the top plate on the bed: the
+    body in white PETG, which keeps the light in, and the lips in translucent PETG (`hood_lips`, a
+    second part of the same print). Its top plate carries the phone at CAMERA_HEIGHT above the deck,
+    with an opening under the lens; two posts behind the base hold it and are screwed to the base's
+    back wall (where they reach into the hood, they stop below the light channel). The walls end
+    HOOD_CLEARANCE above the deck, outside the camera's view of the markers and the field. Inside
+    along the top runs the light channel: the COB strip is glued to the walls' inner faces with its
+    LEDs facing inward, behind the translucent lip, so its light spreads through the hood from all
+    four sides and never shines straight onto a card.
     """
     top = hood_top()
     plate = (top - HOOD_PLATE, top)
@@ -1082,13 +1083,14 @@ def build_hood() -> list[bpy.types.Object]:
     for index, (x, y) in enumerate(walls):
         join(hood, mesh_object(f"_wall_{index}", box(x, y, (bottom, plate[0] + 0.1))))
     inset = HOOD_WALL + LIGHT_CHANNEL
-    lip = (plate[0] - LIGHT_LIP_HEIGHT, plate[0] + 0.1)
+    lip = (plate[0] - LIGHT_LIP_HEIGHT, plate[0])
     lips = [((HOOD_X[0] + inset, HOOD_X[0] + inset + LIGHT_LIP), (HOOD_Y[0] + inset, HOOD_Y[1] - inset)),
             ((HOOD_X[1] - inset - LIGHT_LIP, HOOD_X[1] - inset), (HOOD_Y[0] + inset, HOOD_Y[1] - inset)),
             ((HOOD_X[0] + inset, HOOD_X[1] - inset), (HOOD_Y[0] + inset, HOOD_Y[0] + inset + LIGHT_LIP)),
             ((HOOD_X[0] + inset, HOOD_X[1] - inset), (HOOD_Y[1] - inset - LIGHT_LIP, HOOD_Y[1] - inset))]
-    for index, (x, y) in enumerate(lips):
-        join(hood, mesh_object(f"_lip_{index}", box(x, y, lip)))
+    lips_part = mesh_object("hood_lips", box(*lips[0], lip), "translucent")
+    for index, (x, y) in enumerate(lips[1:]):
+        join(lips_part, mesh_object(f"_lip_{index}", box(x, y, lip)))
     for index, x in enumerate(POST_X):
         join(hood, mesh_object(f"_post_{index}", box(x, POST_Y, (0.0, plate[1]))))
         inside = (max(x[0], HOOD_X[0] + HOOD_WALL), min(x[1], HOOD_X[1] - HOOD_WALL))
@@ -1107,7 +1109,7 @@ def build_hood() -> list[bpy.types.Object]:
                                   (plate[0] - LIGHT_LIP_HEIGHT, plate[0] - LIGHT_LIP_HEIGHT + 5))))
     for index, (x, y) in enumerate(insert_pins()):
         cut(hood, cutter(f"insert_dowel_{index}", cylinder(x, y, (plate[0] - 1, plate[1] + 1), PIN_HOLE_DIAMETER)))
-    return [hood]
+    return [hood, lips_part]
 
 
 def phone_footprint() -> tuple[tuple[float, float], tuple[float, float]]:
