@@ -101,7 +101,7 @@ CLIP_WALL = 1.6
 CLIP_OPENING = 3.4
 CLIP_HEIGHT = 8.0
 CLIP_COLUMNS_X = (171.5, 180.5)
-CLIP_HEIGHTS = ((140.0, 95.0, 45.0), (120.0, 70.0, 20.0))
+CLIP_HEIGHTS = ((140.0, 95.0, 45.0), (120.0, 70.0, 30.0))
 
 SLEEVED_CARD_LENGTH = 66.0
 AXLE_Z = DECK_TOP + WHEEL_RISE - WHEEL_DIAMETER / 2
@@ -1226,8 +1226,20 @@ def build_hood() -> list[bpy.types.Object]:
         cut(hood, cutter(f"insert_dowel_{index}", cylinder(x, y, (plate[0] - 1, plate[1] + 1), PIN_HOLE_DIAMETER)))
     for column, x in enumerate(CLIP_COLUMNS_X):
         for z in CLIP_HEIGHTS[column]:
+            clear_of_screws(x, z)
             cable_clip(hood, (x, POST_Y[0]), z)
     return [hood, lips_part]
+
+
+def clear_of_screws(x: float, z: float) -> None:
+    """Refuses a cable clip at (x, z) that would cover the head of a hood post's screw, which has to stay reachable."""
+    half = (CLIP_DIAMETER + 2 * CLIP_WALL) / 2
+    head = SCREW_HEAD[0] / 2 + 1
+    for post in POST_X:
+        screw_x = (post[0] + post[1]) / 2
+        for screw_z in POST_SCREWS_Z:
+            if abs(x - screw_x) < half + head and z - CLIP_HEIGHT / 2 < screw_z + head:
+                raise ValueError(f"the cable clip at {(x, z)} covers the post screw at {(screw_x, screw_z)}")
 
 
 def cable_clip(hood: bpy.types.Object, at: tuple[float, float], z: float) -> None:
