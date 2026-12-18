@@ -1,0 +1,63 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: pandaemonium
+      POSTGRES_PASSWORD: pandaemonium
+      POSTGRES_DB: pandaemonium
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - db_dev:/var/lib/postgresql/data
+      - ./docker/create-test-database.sql:/docker-entrypoint-initdb.d/create-test-database.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pandaemonium -d pandaemonium"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build:
+      context: .
+      target: runtime
+    command: uvicorn --app-dir src main:app --host 0.0.0.0 --port 8000 --reload --proxy-headers
+    volumes:
+      - ./backend/src:/app/src
+      - data_dev:/data
+    ports:
+      - "8080:8000"
+    environment:
+      DATA_DIR: /data
+      DATABASE_URL: postgresql+psycopg://pandaemonium:pandaemonium@db:5432/pandaemonium
+      FORWARDED_ALLOW_IPS: 127.0.0.1
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  frontend:
+    image: node:24-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    ports:
+      - "5177:5173"
+    environment:
+      VITE_API_PROXY_TARGET: http://app:8000
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  db_dev:
+  data_dev:
+  frontend_node_modules:

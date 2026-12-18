@@ -1,0 +1,37 @@
+[lands]
+tolerance_ok = 1.5
+tolerance_warn = 3.5
+cheap_mana_value = 2
+
+[lands.commander]
+base = 31.42
+per_mana_value = 3.13
+per_cheap_card = 0.28
+
+[lands.constructed]
+base = 19.59
+per_mana_value = 1.90
+per_cheap_card = 0.28
+
+[sources]
+warn_share = 0.75
+commander_scale = 1.6
+one_pip = [14, 13, 12, 11, 10, 9]
+two_pips = [20, 18, 16, 15, 14]
+three_pips = [23, 21, 19, 18]
+
+[roles]
+warn_share = 0.6
+
+[roles.commander]
+ramp = 10
+draw = 10
+removal = 8
+board-wipe = 3
+
+[roles.constructed]
+removal = 6
+
+[synergy]
+ok_share = 0.3
+warn_share = 0.15
