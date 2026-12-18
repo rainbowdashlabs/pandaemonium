@@ -203,9 +203,10 @@ is the white body and `hood_2` the translucent lips.
     3. slide the lever, at rest, onto the pivot screw;
   - hook the rubber band between the lever's hook and the bracket's anchor.
 - **Hood:**
-  - glue the LED strip to the hood walls' inner faces behind the lips, LEDs facing inward. The cable leaves through the notch in the back wall;
+  - glue the LED strip to the hood walls' inner faces behind the lips, LEDs facing inward. The cable leaves through the notch in the back wall next to the right post;
   - screw the posts to the base's back wall.
-- **Phone:** lay the insert on the hood with the dowels and put the phone in it screen up, camera end towards the lever.
+- **Phone:** lay the insert on the hood with the dowels and put the phone in it screen up, camera end towards the lever. The charging cable plugs in through the opening at the insert's back end.
+- **Cables:** press the LED cable (outer column) and the charging cable (inner column) into the clips on the back of the right post, down to the table. The clips' slots are 3.4 mm wide; a thinner LED lead is held by looping it once around the post between two clips.
 
 **Use:**
 - Cards without sleeves take the `unsleeved` gate, guides and back plate. Cards in sleeves take the `sleeved` gate and guides, without the back plate.

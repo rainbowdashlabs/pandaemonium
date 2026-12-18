@@ -95,6 +95,13 @@ PHONE_RIM = 2.5
 PHONE_RIM_HEIGHT = 4.0
 PHONE_FLOOR = 4.5
 DOWEL_DEPTH = 3.0
+CHARGER_OPENING = 14.0
+CLIP_DIAMETER = 4.6
+CLIP_WALL = 1.6
+CLIP_OPENING = 3.4
+CLIP_HEIGHT = 8.0
+CLIP_COLUMNS_X = (171.5, 180.5)
+CLIP_HEIGHTS = ((140.0, 95.0, 45.0), (120.0, 70.0, 20.0))
 
 SLEEVED_CARD_LENGTH = 66.0
 AXLE_Z = DECK_TOP + WHEEL_RISE - WHEEL_DIAMETER / 2
@@ -431,7 +438,7 @@ def pin_positions() -> list[tuple[float, float]]:
 
 
 def prism(corners: list[tuple[float, float]], z: tuple[float, float]) -> bmesh.types.BMesh:
-    """An upright prism over a convex outline of sheet points, spanning height z."""
+    """An upright prism over a simple (not self-intersecting) outline of sheet points, spanning height z."""
     mesh = bmesh.new()
     bottom = [mesh.verts.new((x, -y, z[0])) for x, y in corners]
     top = [mesh.verts.new((x, -y, z[1])) for x, y in corners]
@@ -1178,7 +1185,9 @@ def build_hood() -> list[bpy.types.Object]:
     HOOD_CLEARANCE above the deck, outside the camera's view of the markers and the field. Inside
     along the top runs the light channel: the COB strip is glued to the walls' inner faces with its
     LEDs facing inward, behind the translucent lip, so its light spreads through the hood from all
-    four sides and never shines straight onto a card.
+    four sides and never shines straight onto a card. The strip's cable leaves through a notch next
+    to the right post, and clips on that post's back face lead it and the phone's charging cable
+    down to the table.
     """
     top = hood_top()
     plate = (top - HOOD_PLATE, top)
@@ -1210,12 +1219,35 @@ def build_hood() -> list[bpy.types.Object]:
     cut(hood, cutter("lens_opening", box((lens[0] - LENS_OPENING[0] / 2, lens[0] + LENS_OPENING[0] / 2),
                                           (lens[1] - LENS_OPENING[1] / 2, lens[1] + LENS_OPENING[1] / 2),
                                           (plate[0] - 1, plate[1] + 1))))
-    cable = (HOOD_X[0] + HOOD_WALL + LIGHT_CHANNEL + 6, HOOD_X[0] + HOOD_WALL + LIGHT_CHANNEL + 14)
+    cable = (POST_X[1][0] - 10, POST_X[1][0] - 2)
     cut(hood, cutter("cable", box(cable, (HOOD_Y[0] - 1, HOOD_Y[0] + HOOD_WALL + 1),
                                   (plate[0] - LIGHT_LIP_HEIGHT, plate[0] - LIGHT_LIP_HEIGHT + 5))))
     for index, (x, y) in enumerate(insert_pins()):
         cut(hood, cutter(f"insert_dowel_{index}", cylinder(x, y, (plate[0] - 1, plate[1] + 1), PIN_HOLE_DIAMETER)))
+    for column, x in enumerate(CLIP_COLUMNS_X):
+        for z in CLIP_HEIGHTS[column]:
+            cable_clip(hood, (x, POST_Y[0]), z)
     return [hood, lips_part]
+
+
+def cable_clip(hood: bpy.types.Object, at: tuple[float, float], z: float) -> None:
+    """
+    Adds a cable clip to the back face of a hood post (sheet x, the face's y) at height z: a block
+    CLIP_HEIGHT tall with a 45° ramp on top back to the post, which carries it in the upside-down
+    print, and through both an upright bore of CLIP_DIAMETER with a straight slot CLIP_OPENING
+    wide, open away from the post, that a cable presses in through.
+    """
+    depth = CLIP_DIAMETER + 2 * CLIP_WALL
+    face, half = at[1], depth / 2
+    x = (at[0] - half, at[0] + half)
+    bottom, top = z - CLIP_HEIGHT / 2, z + CLIP_HEIGHT / 2
+    join(hood, mesh_object("_clip", box(x, (face - depth, face + 0.5), (bottom, top))))
+    ramp = [(face + 0.5, top - 0.1), (face - depth, top - 0.1), (face + 0.5, top + depth + 0.5)]
+    join(hood, mesh_object("_clip_ramp", extrude_yz(ramp, x)))
+    centre = (at[0], face - CLIP_WALL - CLIP_DIAMETER / 2)
+    cut(hood, cutter("clip_bore", cylinder(centre[0], centre[1], (bottom - 1, top + depth + 1), CLIP_DIAMETER)))
+    cut(hood, cutter("clip_slot", box((centre[0] - CLIP_OPENING / 2, centre[0] + CLIP_OPENING / 2),
+                                      (face - depth - 1, centre[1]), (bottom - 1, top + depth + 1))))
 
 
 def phone_footprint() -> tuple[tuple[float, float], tuple[float, float]]:
@@ -1253,7 +1285,8 @@ def insert_pins() -> list[tuple[float, float]]:
 def build_phone_insert() -> list[bpy.types.Object]:
     """
     The phone insert for PHONE (a Pixel 7 as set up): a tray the phone lies in screen up, with a
-    recess for its camera bar so it lies flat, a window under the lens, and blind holes for the two
+    recess for its camera bar so it lies flat, a window under the lens, an opening in the rim at the
+    phone's far end for the charging cable's plug, and blind holes for the two
     dowels into the hood. Printed with its bottom on the bed. Another phone needs only its own
     PHONE figures (`insert_pins` refuses ones it cannot locate).
     """
@@ -1270,6 +1303,9 @@ def build_phone_insert() -> list[bpy.types.Object]:
                                          (floor[1] - PHONE["bar_depth"] - 0.3, floor[1] + 1))))
     lens = camera_point()
     cut(insert, cutter("lens_window", cylinder(lens[0], lens[1], (top - 1, floor[1] + 1), PHONE["lens_window"])))
+    middle = (x[0] + x[1]) / 2
+    cut(insert, cutter("charging_port", box((middle - CHARGER_OPENING / 2, middle + CHARGER_OPENING / 2),
+                                            (outer_y[0] - 1, y[0] + 1), (floor[1], floor[1] + PHONE_RIM_HEIGHT + 1))))
     for index, (px, py) in enumerate(insert_pins()):
         cut(insert, cutter(f"insert_dowel_{index}", cylinder(px, py, (top - 1, top + DOWEL_DEPTH), PIN_HOLE_DIAMETER)))
     return [insert]
