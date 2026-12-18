@@ -65,6 +65,27 @@ DRAWER_WALL = 1.6
 DRAWER_CLEARANCE = 0.3
 FIT = 0.2
 
+CAMERA_HEIGHT = 135.0
+HOOD_X = (76.0, 182.0)
+HOOD_Y = (30.0, 209.0)
+HOOD_CLEARANCE = 40.0
+HOOD_PLATE = 3.0
+HOOD_WALL = 1.6
+LIGHT_CHANNEL = 6.0
+LIGHT_LIP = 1.0
+LIGHT_LIP_HEIGHT = 14.0
+LENS_OPENING = (46.0, 40.0)
+POST_X = ((76.0, 88.0), (170.0, 182.0))
+POST_Y = (24.0, 36.0)
+POST_SCREWS_Z = (8.0, 18.0)
+PHONE = {"name": "pixel7", "length": 155.6, "width": 73.2, "lens_from_top": 24.0, "lens_from_left_seen_from_back": 20.0,
+         "bar_from_top": 13.0, "bar_length": 23.0, "bar_depth": 3.0, "lens_window": 16.0}
+PHONE_CLEARANCE = 0.5
+PHONE_RIM = 2.5
+PHONE_RIM_HEIGHT = 4.0
+PHONE_FLOOR = 4.5
+DOWEL_DEPTH = 3.0
+
 SLEEVED_CARD_LENGTH = 66.0
 AXLE_Z = DECK_TOP + WHEEL_RISE - WHEEL_DIAMETER / 2
 STROKE = (SHEET["slot"]["x"] + SHEET["slot"]["width"] / 2) - ((GATE_X[0] + GATE_X[1]) / 2 - GATE_THICKNESS / 2
@@ -295,6 +316,7 @@ def build_base() -> list[bpy.types.Object]:
     cut(base, grey, keep_tool=True)
     base_additions(base)
     drive_base_additions(base)
+    hood_base_additions(base)
     cut(base, cutter("drop_chamfer", drop_chamfer()))
     keep_own_material(base)
     return [base, black, grey]
@@ -723,14 +745,31 @@ def drive_base_additions(base: bpy.types.Object) -> None:
     for index, y in enumerate(RIB_Y):
         join(base, mesh_object(f"_rib_{index}", box((BASE_X[0] + WALL - 0.1, BASE_X[1] - WALL + 0.1), (y - 1, y + 1),
                                                    (plate_bottom - RIB_HEIGHT, plate_bottom + 0.1))))
-    for index, (x, z) in enumerate(BRACKET_SCREWS):
-        join(base, mesh_object(f"_screw_boss_{index}", box((x - 5, x + 5), (front - 8, front - 0.1),
-                                                           (0.0, min(z + 5, plate_bottom + 0.1)))))
-        cut(base, axle_hole(f"screw_{index}", (x, z), (front - 9, front + 1), ROD_CLEARANCE))
+    screw_bosses(base, BRACKET_SCREWS, front, -1)
+
+
+def screw_bosses(base: bpy.types.Object, screws: tuple[tuple[float, float], ...], face: float, inward: int) -> None:
+    """
+    Bosses inside a wall of the base for horizontal M3 screws at (x, z): each with a through hole
+    and a nut pocket whose slot is open to the base's bottom, so the nut drops in from below.
+    `face` is the wall's outer face in sheet y, `inward` the direction into the base (+1 or -1).
+    Where screws share an x, the upper nut has to go in before the lower one.
+    """
+    plate_bottom = DECK_TOP - DECK_PLATE
+
+    def span(near: float, far: float) -> tuple[float, float]:
+        """The sheet y range from `near` to `far` millimetres into the wall from its outer face."""
+        return min(face + inward * near, face + inward * far), max(face + inward * near, face + inward * far)
+
+    for x in sorted({x for x, _ in screws}):
+        top = max(z for sx, z in screws if sx == x)
+        join(base, mesh_object("_screw_boss", box((x - 5, x + 5), span(0.1, 8), (0.0, min(top + 5, plate_bottom + 0.1)))))
+    for index, (x, z) in enumerate(screws):
+        cut(base, axle_hole(f"screw_{index}", (x, z), span(-1, 9), ROD_CLEARANCE))
         nut = hex_outline((x, z), NUT_POCKET)
         slot = [(x - NUT_POCKET / 2, -1.0), (x + NUT_POCKET / 2, -1.0), (x + NUT_POCKET / 2, z), (x - NUT_POCKET / 2, z)]
         for part, outline in (("nut", nut), ("slot", slot)):
-            cut(base, cutter(f"screw_{part}_{index}", extrude_xz(outline, (front - 6, front - 6 + NUT_DEPTH))))
+            cut(base, cutter(f"screw_{part}_{index}", extrude_xz(outline, span(6 - NUT_DEPTH, 6))))
 
 
 def intersect(target: bpy.types.Object, tool: bpy.types.Object) -> None:
@@ -1002,7 +1041,133 @@ def overlap_volume(first: bpy.types.Object, second: bpy.types.Object) -> float:
     return volume
 
 
-def render_phone_view(path: str, height: float = 135.0, card: tuple[float, float, float] | None = None,
+def camera_point() -> tuple[float, float]:
+    """Where the phone's lens looks down from: above the middle of the field and the markers together."""
+    slot = SHEET["slot"]
+    xs = [slot["x"], slot["x"] + slot["width"]] + [marker["rect"]["x"] + offset for marker in SHEET["markers"]
+                                                    for offset in (0, marker["rect"]["width"])]
+    return (min(xs) + max(xs)) / 2, slot["y"] + slot["height"] / 2
+
+
+def hood_top() -> float:
+    """
+    The height of the hood's top face: the insert's floor lies on it, the phone's camera bar sinks
+    into the floor's recess, and the lens at the bar's face ends up CAMERA_HEIGHT above the deck.
+    """
+    return DECK_TOP + CAMERA_HEIGHT - PHONE_FLOOR + PHONE["bar_depth"]
+
+
+def hood_base_additions(base: bpy.types.Object) -> None:
+    """Bosses inside the base's back wall for the hood posts' screws."""
+    screw_bosses(base, tuple(((x[0] + x[1]) / 2, z) for x in POST_X for z in POST_SCREWS_Z), BASE_Y[0], 1)
+
+
+def build_hood() -> list[bpy.types.Object]:
+    """
+    The light hood with the phone's stand, printed in one piece from translucent PETG, top plate on
+    the bed. Its top plate carries the phone at CAMERA_HEIGHT above the deck, with an opening
+    under the lens; two posts behind the base hold it and are screwed to the base's back wall
+    (where they reach into the hood, they stop below the light channel).
+    The walls end HOOD_CLEARANCE above the deck, outside the camera's view of the markers and the
+    field. Inside along the top runs the light channel: the COB strip is glued to the walls'
+    inner faces with its LEDs facing inward, behind a translucent lip, so its light spreads
+    through the hood from all four sides and never shines straight onto a card.
+    """
+    top = hood_top()
+    plate = (top - HOOD_PLATE, top)
+    bottom = DECK_TOP + HOOD_CLEARANCE
+    hood = mesh_object("hood", box(HOOD_X, HOOD_Y, plate))
+    walls = [((HOOD_X[0], HOOD_X[0] + HOOD_WALL), HOOD_Y), ((HOOD_X[1] - HOOD_WALL, HOOD_X[1]), HOOD_Y),
+             (HOOD_X, (HOOD_Y[0], HOOD_Y[0] + HOOD_WALL)), (HOOD_X, (HOOD_Y[1] - HOOD_WALL, HOOD_Y[1]))]
+    for index, (x, y) in enumerate(walls):
+        join(hood, mesh_object(f"_wall_{index}", box(x, y, (bottom, plate[0] + 0.1))))
+    inset = HOOD_WALL + LIGHT_CHANNEL
+    lip = (plate[0] - LIGHT_LIP_HEIGHT, plate[0] + 0.1)
+    lips = [((HOOD_X[0] + inset, HOOD_X[0] + inset + LIGHT_LIP), (HOOD_Y[0] + inset, HOOD_Y[1] - inset)),
+            ((HOOD_X[1] - inset - LIGHT_LIP, HOOD_X[1] - inset), (HOOD_Y[0] + inset, HOOD_Y[1] - inset)),
+            ((HOOD_X[0] + inset, HOOD_X[1] - inset), (HOOD_Y[0] + inset, HOOD_Y[0] + inset + LIGHT_LIP)),
+            ((HOOD_X[0] + inset, HOOD_X[1] - inset), (HOOD_Y[1] - inset - LIGHT_LIP, HOOD_Y[1] - inset))]
+    for index, (x, y) in enumerate(lips):
+        join(hood, mesh_object(f"_lip_{index}", box(x, y, lip)))
+    for index, x in enumerate(POST_X):
+        join(hood, mesh_object(f"_post_{index}", box(x, POST_Y, (0.0, plate[1]))))
+        inside = (max(x[0], HOOD_X[0] + HOOD_WALL), min(x[1], HOOD_X[1] - HOOD_WALL))
+        cut(hood, cutter(f"post_channel_{index}", box(inside, (HOOD_Y[0] + HOOD_WALL, POST_Y[1] + 1),
+                                                      (lip[0] - 1, plate[0]))))
+        for z in POST_SCREWS_Z:
+            centre = ((x[0] + x[1]) / 2, z)
+            cut(hood, axle_hole(f"post_screw_{index}", centre, (POST_Y[0] - 1, POST_Y[1] + 1), ROD_CLEARANCE))
+            cut(hood, axle_hole(f"post_head_{index}", centre, (POST_Y[0] - 1, POST_Y[0] + SCREW_HEAD[1]), SCREW_HEAD[0]))
+    lens = camera_point()
+    cut(hood, cutter("lens_opening", box((lens[0] - LENS_OPENING[0] / 2, lens[0] + LENS_OPENING[0] / 2),
+                                          (lens[1] - LENS_OPENING[1] / 2, lens[1] + LENS_OPENING[1] / 2),
+                                          (plate[0] - 1, plate[1] + 1))))
+    cable = (HOOD_X[0] + HOOD_WALL + LIGHT_CHANNEL + 6, HOOD_X[0] + HOOD_WALL + LIGHT_CHANNEL + 14)
+    cut(hood, cutter("cable", box(cable, (HOOD_Y[0] - 1, HOOD_Y[0] + HOOD_WALL + 1),
+                                  (plate[0] - LIGHT_LIP_HEIGHT, plate[0] - LIGHT_LIP_HEIGHT + 5))))
+    for index, (x, y) in enumerate(insert_pins()):
+        cut(hood, cutter(f"insert_dowel_{index}", cylinder(x, y, (plate[0] - 1, plate[1] + 1), PIN_HOLE_DIAMETER)))
+    return [hood]
+
+
+def phone_footprint() -> tuple[tuple[float, float], tuple[float, float]]:
+    """
+    Where the phone lies, in sheet x and y: screen up, long side along y with its camera end
+    towards the front, the lens over `camera_point()`. PHONE's lens offsets are measured on the
+    phone's back with its camera end up: from that end, and from the left edge, which faces -x
+    once the phone lies screen up with its camera end towards the front.
+    """
+    lens = camera_point()
+    x = (lens[0] - PHONE["lens_from_left_seen_from_back"], lens[0] - PHONE["lens_from_left_seen_from_back"] + PHONE["width"])
+    y = (lens[1] + PHONE["lens_from_top"] - PHONE["length"], lens[1] + PHONE["lens_from_top"])
+    return x, y
+
+
+def insert_pins() -> list[tuple[float, float]]:
+    """
+    Where two loose 3 mm dowels locate the phone insert in the hood's top plate: near the insert's
+    back corners, inside both the insert and the hood's plate, clear of the lens opening and the
+    light lips. Fails for a phone whose insert cannot place them so.
+    """
+    (x, y) = phone_footprint()
+    lens = camera_point()
+    inner_x = (HOOD_X[0] + HOOD_WALL + LIGHT_CHANNEL + LIGHT_LIP + 3, HOOD_X[1] - HOOD_WALL - LIGHT_CHANNEL - LIGHT_LIP - 3)
+    inner_y = (HOOD_Y[0] + HOOD_WALL + LIGHT_CHANNEL + LIGHT_LIP + 3, HOOD_Y[1] - HOOD_WALL - LIGHT_CHANNEL - LIGHT_LIP - 3)
+    back = max(y[0] + 6, inner_y[0])
+    pins = [(max(x[0] + 6, inner_x[0]), back), (min(x[1] - 6, inner_x[1]), back)]
+    for px, py in pins:
+        inside = x[0] + 3 < px < x[1] - 3 and y[0] + 3 < py < lens[1] - LENS_OPENING[1] / 2 - 3
+        if not inside or not (inner_x[0] <= px <= inner_x[1] and inner_y[0] <= py <= inner_y[1]):
+            raise ValueError(f"no room for the insert's dowel at {(px, py)}")
+    return pins
+
+
+def build_phone_insert() -> list[bpy.types.Object]:
+    """
+    The phone insert for PHONE (a Pixel 7 as set up): a tray the phone lies in screen up, with a
+    recess for its camera bar so it lies flat, a window under the lens, and blind holes for the two
+    dowels into the hood. Printed with its bottom on the bed. Another phone needs only its own
+    PHONE figures (`insert_pins` refuses ones it cannot locate).
+    """
+    top = hood_top()
+    (x, y) = phone_footprint()
+    clearance, rim = PHONE_CLEARANCE, PHONE_RIM
+    outer_x, outer_y = (x[0] - clearance - rim, x[1] + clearance + rim), (y[0] - clearance - rim, y[1] + clearance + rim)
+    floor = (top, top + PHONE_FLOOR)
+    insert = mesh_object(f"insert_{PHONE['name']}", box(outer_x, outer_y, (top, floor[1] + PHONE_RIM_HEIGHT)))
+    cut(insert, cutter("phone_pocket", box((x[0] - clearance, x[1] + clearance), (y[0] - clearance, y[1] + clearance),
+                                           (floor[1], floor[1] + PHONE_RIM_HEIGHT + 1))))
+    bar = (y[1] - PHONE["bar_from_top"] - PHONE["bar_length"], y[1] - PHONE["bar_from_top"])
+    cut(insert, cutter("camera_bar", box((x[0] - clearance, x[1] + clearance), (bar[0] - 0.5, bar[1] + 0.5),
+                                         (floor[1] - PHONE["bar_depth"] - 0.3, floor[1] + 1))))
+    lens = camera_point()
+    cut(insert, cutter("lens_window", cylinder(lens[0], lens[1], (top - 1, floor[1] + 1), PHONE["lens_window"])))
+    for index, (px, py) in enumerate(insert_pins()):
+        cut(insert, cutter(f"insert_dowel_{index}", cylinder(px, py, (top - 1, top + DOWEL_DEPTH), PIN_HOLE_DIAMETER)))
+    return [insert]
+
+
+def render_phone_view(path: str, height: float = CAMERA_HEIGHT, card: tuple[float, float, float] | None = None,
                       stack: bool = False) -> None:
     """
     Renders what a phone camera would see from above the middle of the field and the markers
@@ -1013,9 +1178,7 @@ def render_phone_view(path: str, height: float = 135.0, card: tuple[float, float
     """
     slot = SHEET["slot"]
     centre = (slot["x"] + slot["width"] / 2, slot["y"] + slot["height"] / 2)
-    xs = [slot["x"], slot["x"] + slot["width"]] + [marker["rect"]["x"] + offset for marker in SHEET["markers"]
-                                                    for offset in (0, marker["rect"]["width"])]
-    camera_x = (min(xs) + max(xs)) / 2
+    lens = camera_point()
     cards = []
     if card is not None:
         width, length, shift = card
@@ -1031,7 +1194,7 @@ def render_phone_view(path: str, height: float = 135.0, card: tuple[float, float
     camera_data.clip_end = 2000
     camera = bpy.data.objects.new("_phone", camera_data)
     bpy.context.scene.collection.objects.link(camera)
-    camera.location = (camera_x, -centre[1], DECK_TOP + height)
+    camera.location = (lens[0], -lens[1], DECK_TOP + height)
     camera.rotation_euler = (0.0, 0.0, math.radians(90))
     scene = bpy.context.scene
     shading = scene.display.shading
@@ -1075,7 +1238,7 @@ def build() -> dict[str, list[bpy.types.Object]]:
         parts[f"gate_{mode}"] = build_gate(mode)
         parts[f"guides_{mode}"] = build_guides(mode)
     parts.update({"wheels": build_wheels(), "pinions": build_pinions(), "lever": build_lever(), "bracket": build_bracket(),
-                  "axle_parts": build_axle_parts()})
+                  "axle_parts": build_axle_parts(), "hood": build_hood(), "insert": build_phone_insert()})
     return parts
 
 
