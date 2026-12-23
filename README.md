@@ -164,7 +164,6 @@ equal.
 | `lever.stl` | PETG | 1 | arm needs support |
 | `pinion_feed.stl`, `pinion_field.stl`, `freewheel_feed.stl`, `freewheel_field.stl` | PETG | 1 each | the pawls must flex: no PLA |
 | `hub_feed.stl`, `hub_field.stl` | PLA or PETG | 2 each | |
-| `tyre_feed.stl`, `tyre_field.stl` | TPU 95A | 2 each | |
 | `brake_field.stl` | TPU 95A | 1 | |
 | `shaft.stl`, `bracket.stl`, `drawer.stl`, `spacer_field.stl`, `spacer_pivot.stl` | PLA or PETG | 1 each | |
 | `back_plate_unsleeved.stl` | PLA or PETG | 1 | stands as a thin wall: brim recommended |
@@ -178,6 +177,7 @@ is the white body and `hood_2` the translucent lips.
 
 **Bought parts:**
 - 6 × 623ZZ bearings;
+- 6 × O-ring 18 × 2.5 mm, NBR 70 Shore A, as the wheels' tyres (two on each feed hub, one on each field hub). `O_RING` in `build_feeder.py` sets the size; the build refuses a ring that would stretch less than 2 % or more than 7 % on its groove. The hubs print lying without support;
 - M3 threaded rod: 142 mm (feed axle) and 168 mm (field axle);
 - M3 screws:
   - 1 × M3×22 for the lever's pivot;
@@ -191,11 +191,11 @@ is the white body and `hood_2` the translucent lips.
 - **Base:** the nuts drop into slots from the base's open bottom. Where two screws share a slot, put in the upper nut first, then hold the lower one at its hole (on a screwdriver tip) while starting its screw.
 - **Bearings:** press them into the blocks and the front bosses.
 - **Feed axle (W1):**
-  - feed hubs with their tyres, each locked between two nuts;
+  - feed hubs with two O-rings each, each hub locked between two nuts;
   - inside the drum on the front: the freewheel hub with its nylon insert nut;
   - then the feed pinion, held by a nut.
 - **Field axle (W2):**
-  - field hubs with their tyres;
+  - field hubs with one O-ring each;
   - in front of the boss: the TPU brake washer, pressed on by a nylon insert nut. Tighten it just until the wheel no longer turns back while the lever returns; more only makes the lever heavier;
   - then the spacer, the field pinion and its freewheel hub with a nylon insert nut.
 - **Bracket and lever:**

@@ -156,10 +156,13 @@ NUT_POCKET = 5.7
 NUT_DEPTH = 2.6
 BEARING_DIAMETER = 10.15
 BEARING_WIDTH = 4.0
-HUB_DIAMETER = 21.0
 HUB_FLANGE_DIAMETER = 22.0
 HUB_FLANGE = 0.5
-TYRE_STRETCH = 0.3
+O_RING = {"inner": 18.0, "cord": 2.5}
+O_RINGS_PER_WHEEL = {"feed": 2, "field": 1}
+O_RING_STRETCH = (0.02, 0.07)
+O_RING_PLAY = 0.2
+HUB_BED_FLANGE_MIN = 0.39
 FEED_BLOCK_Y = (87.0, 92.0)
 FIELD_BLOCK_Y = (70.0, 75.0)
 BLOCK_HALF_WIDTH = 8.0
@@ -181,13 +184,14 @@ FILAMENTS = {
     "black": {"colour": (0.015, 0.015, 0.015, 1.0), "roughness": 0.5},
     "translucent": {"colour": (0.95, 0.96, 0.97, 1.0), "roughness": 0.35, "transmission": 0.85},
     "tpu": {"colour": (0.03, 0.03, 0.035, 1.0), "roughness": 0.8},
+    "nbr": {"colour": (0.02, 0.02, 0.02, 1.0), "roughness": 0.7},
 }
 
 
 def material(colour: str) -> bpy.types.Material:
     """
     The material of one of the filaments the feeder prints with (white, grey, black and
-    translucent PETG or PLA, black TPU), made once and kept at its FILAMENTS settings: matte
+    translucent PETG or PLA, black TPU) or of its bought NBR O-rings, made once and kept at its FILAMENTS settings: matte
     plastic, the translucent one letting light through like frosted PETG.
     """
     settings = FILAMENTS[colour]
@@ -316,8 +320,8 @@ def patch(name: str) -> tuple[float, float, float]:
 
 def wheel_slots() -> list[bmesh.types.BMesh]:
     """
-    Openings in the deck where the wheels' tyres reach through to the cards. The feed wheel
-    stays clear of the gate (its tyre is below the deck from x 64.7 on); the narrow field wheels run
+    Openings in the deck where the wheels' O-rings reach through to the cards. The feed wheel
+    stays clear of the gate (its O-rings are below the deck from x 64.7 on); the narrow field wheels run
     under the card's short edges, outside the part of the slot the app checks for being empty.
     """
     radius = WHEEL_DIAMETER / 2
@@ -807,28 +811,107 @@ def field_lever_turn() -> float:
     return (wanted + step / 2 + backlash_degrees()) * PINION_TEETH / SECTOR_TEETH
 
 
+def o_ring_seat() -> tuple[float, float, float]:
+    """
+    The groove floor diameter that lets a stretched O_RING reach exactly WHEEL_DIAMETER, with the
+    ring's cord after stretching and the stretch itself. A stretched ring keeps its volume, so its
+    cord gets thinner as its middle diameter grows; the floor is found by fixed-point iteration.
+    Refuses a ring whose stretch on that floor lies outside O_RING_STRETCH: too loose and it slips
+    on the hub, too tight and it wears and pulls the hub's flanges.
+    """
+    inner, cord = O_RING["inner"], O_RING["cord"]
+    volume = cord ** 2 * (inner + cord)
+    stretched = cord
+    for _ in range(50):
+        floor = WHEEL_DIAMETER - 2 * stretched
+        stretched = math.sqrt(volume / (floor + stretched))
+    stretch = floor / inner - 1
+    if not O_RING_STRETCH[0] <= stretch <= O_RING_STRETCH[1]:
+        raise ValueError(f"O-ring {inner} x {cord} stretches {stretch:.1%} on a {floor:.2f} mm groove floor")
+    return floor, stretched, stretch
+
+
+def torus(centre: tuple[float, float], y: float, major: float, minor: float, segments: int = 96,
+          sides: int = 16) -> bmesh.types.BMesh:
+    """A ring around an axle along sheet y, its cord centred at sheet y `y`, as an O-ring on its hub."""
+    mesh = bmesh.new()
+    rings = []
+    for around in range(segments):
+        u = 2 * math.pi * around / segments
+        ring = []
+        for side in range(sides):
+            v = 2 * math.pi * side / sides
+            radius = major + minor * math.cos(v)
+            ring.append(mesh.verts.new((centre[0] + radius * math.cos(u), -(y + minor * math.sin(v)),
+                                        centre[1] + radius * math.sin(u))))
+        rings.append(ring)
+    for around in range(segments):
+        this, following = rings[around], rings[(around + 1) % segments]
+        for side in range(sides):
+            mesh.faces.new((this[side], this[(side + 1) % sides], following[(side + 1) % sides], following[side]))
+    bmesh.ops.recalc_face_normals(mesh, faces=list(mesh.faces))
+    return mesh
+
+
+def revolve(centre: tuple[float, float], profile: list[tuple[float, float]], segments: int = 64) -> bmesh.types.BMesh:
+    """A solid of revolution around an axle along sheet y, from a closed profile of (radius, sheet y) points, all off the axis."""
+    mesh = bmesh.new()
+    rings = [[mesh.verts.new((centre[0] + radius * math.cos(2 * math.pi * around / segments), -y,
+                              centre[1] + radius * math.sin(2 * math.pi * around / segments)))
+              for radius, y in profile] for around in range(segments)]
+    for around in range(segments):
+        this, following = rings[around], rings[(around + 1) % segments]
+        for point in range(len(profile)):
+            after = (point + 1) % len(profile)
+            mesh.faces.new((this[point], this[after], following[after], following[point]))
+    bmesh.ops.recalc_face_normals(mesh, faces=list(mesh.faces))
+    return mesh
+
+
+def hub_profile(y: float, width: float, count: int, floor: float, cord: float) -> list[tuple[float, float]]:
+    """
+    The hub's cross-section as (radius, sheet y), from the bore out. The hub prints lying with its
+    high-y face on the bed: there a flat flange holds the rings; on the other side, which faces up in
+    the printer, the groove's wall rises at 45° tangent to the nearest ring, so it needs no support and
+    still covers the ring's inner half. O_RING_PLAY leaves room for a ring at the top of its tolerance.
+    """
+    nominal = O_RING["cord"]
+    flange = HUB_FLANGE_DIAMETER / 2
+    first = y - (count - 1) * nominal / 2
+    bed_face = y + (count - 1) * nominal / 2 + nominal / 2 + O_RING_PLAY / 2
+    centre_radius = (floor + cord) / 2
+    tangent = first + centre_radius - (nominal / 2 + O_RING_PLAY / 2) * math.sqrt(2)
+    top, bed = y - width / 2, y + width / 2
+    if not top < tangent - floor / 2 < bed_face <= bed - HUB_BED_FLANGE_MIN:
+        raise ValueError(f"{count} O-rings of {nominal} mm do not fit a {width} mm hub")
+    rim = min(flange, tangent - top)
+    profile = [(ROD_CLEARANCE / 2, top), (ROD_CLEARANCE / 2, bed), (flange, bed), (flange, bed_face),
+               (floor / 2, bed_face), (floor / 2, tangent - floor / 2)]
+    if rim < flange:
+        return profile + [(rim, top)]
+    return profile + [(flange, tangent - flange), (flange, top)]
+
+
 def build_wheels() -> list[bpy.types.Object]:
     """
-    The wheels' hubs (PLA) and tyres (TPU): a hub carries an M3 nut in a hex pocket, so a nut on
-    either side locks it on the threaded rod where its slot is; the tyre sits in the hub's groove.
+    The wheels' hubs (PLA) with their O-rings: a hub carries an M3 nut in a hex pocket, so a nut on
+    either side locks it on the threaded rod where its slot is; its groove holds O_RINGS_PER_WHEEL
+    bought O-rings side by side, whose outside makes the wheel's diameter (see `hub_profile`). The
+    rings are shown in the scene but not exported.
     """
+    floor, cord, _ = o_ring_seat()
     parts = []
     for kind, ys, width in (("feed", FEED_WHEEL_Y, FEED_WHEEL_WIDTH), ("field", FIELD_WHEEL_Y, FIELD_WHEEL_WIDTH)):
         centre = axle(kind)
+        count = O_RINGS_PER_WHEEL[kind]
         for index, y in enumerate(ys):
-            span = (y - width / 2, y + width / 2)
-            hub = mesh_object(f"hub_{kind}_{index}", extrude_xz(circle_outline(centre, HUB_FLANGE_DIAMETER / 2, 64), span))
-            cut(hub, cutter("tyre_groove", extrude_xz(circle_outline(centre, HUB_DIAMETER / 2 + 2, 64),
-                                                        (span[0] + HUB_FLANGE, span[1] - HUB_FLANGE))))
-            join(hub, mesh_object("_hub_core", extrude_xz(circle_outline(centre, HUB_DIAMETER / 2, 64),
-                                                           (span[0] + HUB_FLANGE - 0.01, span[1] - HUB_FLANGE + 0.01))))
-            cut(hub, axle_hole("hub_bore", centre, (span[0] - 1, span[1] + 1), ROD_CLEARANCE))
-            cut(hub, cutter("hub_nut", extrude_xz(hex_outline(centre, NUT_POCKET), (span[0] - 1, span[0] + NUT_DEPTH))))
-            tyre = mesh_object(f"tyre_{kind}_{index}", extrude_xz(circle_outline(centre, WHEEL_DIAMETER / 2, 96),
-                                                                  (span[0] + HUB_FLANGE, span[1] - HUB_FLANGE)), "tpu")
-            cut(tyre, cutter("tyre_bore", extrude_xz(circle_outline(centre, HUB_DIAMETER / 2 - TYRE_STRETCH, 96),
-                                                     (span[0], span[1]))))
-            parts += [hub, tyre]
+            hub = mesh_object(f"hub_{kind}_{index}", revolve(centre, hub_profile(y, width, count, floor, cord)))
+            top = y - width / 2
+            cut(hub, cutter("hub_nut", extrude_xz(hex_outline(centre, NUT_POCKET), (top - 1, top + NUT_DEPTH))))
+            parts.append(hub)
+            for ring in range(count):
+                ring_y = y + (ring - (count - 1) / 2) * O_RING["cord"]
+                parts.append(mesh_object(f"o_ring_{kind}_{index}_{ring}", torus(centre, ring_y, (floor + cord) / 2, cord / 2), "nbr"))
     return parts
 
 
@@ -1382,7 +1465,8 @@ PRINT_TURNS = {
     "pinion_field": (-90.0, 0.0, 0.0), "freewheel_feed": (90.0, 0.0, 0.0), "freewheel_field": (-90.0, 0.0, 0.0),
     "spacer_field": (90.0, 0.0, 0.0), "spacer_pivot": (90.0, 0.0, 0.0), "brake_field": (90.0, 0.0, 0.0),
 }
-PRINT_DUPLICATES = ("hub_feed_1", "hub_field_1", "tyre_feed_1", "tyre_field_1")
+PRINT_DUPLICATES = ("hub_feed_1", "hub_field_1")
+NOT_PRINTED = ("o_ring",)
 
 
 def printable_mesh(part: bpy.types.Object, turn: tuple[float, float, float]) -> bpy.types.Mesh:
@@ -1496,9 +1580,10 @@ def export_parts(folder: Path) -> list[Path]:
         for data in meshes:
             bpy.data.meshes.remove(data)
     for part in bpy.data.objects:
-        if part.type != "MESH" or part.name in grouped or part.name in PRINT_DUPLICATES or part.name.startswith("_"):
+        if (part.type != "MESH" or part.name in grouped or part.name in PRINT_DUPLICATES
+                or part.name.startswith(("_", *NOT_PRINTED))):
             continue
-        lying = part.name.startswith(("hub", "tyre"))
+        lying = part.name.startswith("hub")
         data = printable_mesh(part, PRINT_TURNS.get(part.name, (90.0, 0.0, 0.0) if lying else (0.0, 0.0, 0.0)))
         settle([data])
         path = folder / f"{part.name.removesuffix('_0')}.stl"
