@@ -494,6 +494,7 @@ async def phone_scan(websocket: WebSocket) -> None:
             if receiving not in done:
                 continue
             message = receiving.result()
+            arrived_at = asyncio.get_running_loop().time()
             receiving = asyncio.create_task(websocket.receive())
             if message["type"] == "websocket.disconnect":
                 return
@@ -523,7 +524,7 @@ async def phone_scan(websocket: WebSocket) -> None:
                 return
             answer = await run_in_threadpool(scan_frame, pairing.user_id, pairing.location_id, pairing.deck_id, data,
                                              embedder, scan_state, pairing.booking, names, pairing.check_id)
-            observed(pairing.user_id, answer, scan_state)
+            observed(pairing.user_id, answer, scan_state, data, arrived_at)
             await websocket.send_json(for_phone(answer))
             pairing.publish(answer)
     except (WebSocketDisconnect, RuntimeError):

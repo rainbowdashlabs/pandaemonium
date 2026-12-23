@@ -36,7 +36,8 @@ class Recognition:
     `read_confidence` how sure the reader was (0 to 1) and `name_similarity` how closely the read
     name matched the card it decided for (0 to 1), where it decided. `read_collector` is what OCR
     read in the collector line (set code, number, language), where it read anything there, and
-    `printing_read` whether the first candidate's printing was decided by it.
+    `printing_read` whether the first candidate's printing was decided by it; `collector_lines` the
+    raw lines read there, finish mark included.
     """
 
     corners: list[tuple[float, float]] | None
@@ -48,3 +49,4 @@ class Recognition:
     name_similarity: float | None = None
     read_collector: str | None = None
     printing_read: bool = False
+    collector_lines: tuple[str, ...] = ()

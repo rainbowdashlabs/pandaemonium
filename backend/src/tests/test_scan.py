@@ -129,6 +129,17 @@ class SheetScanTest(unittest.TestCase):
         events += [[decision.event.value for decision in scan.observe("feeder", [seen("a")])[1]] for _ in range(3)]
         self.assertEqual([[], [], ["accepted"], [], [], ["accepted"]], events)
 
+    def test_a_held_slot_neither_counts_nor_lets_its_card_go_and_takes_the_new_likeness_after(self):
+        scan = SheetScan(min_margin=0.05)
+        card, lit = np.full((22, 16), 120, np.float32), np.full((22, 16), 200, np.float32)
+        for _ in range(3):
+            scan.observe("feeder", [seen("a")], [card])
+        scan.hold(0)
+        events = [[d.event.value for d in scan.observe("feeder", [seen("b")], [lit])[1]] for _ in range(4)]
+        scan.unhold(0)
+        events += [[d.event.value for d in scan.observe("feeder", [seen("a")], [card + 2])[1]] for _ in range(4)]
+        self.assertEqual([[]] * 8, events)
+
     def test_an_uncertain_card_shows_as_review(self):
         scan = SheetScan(min_margin=0.05)
         for _ in range(4):

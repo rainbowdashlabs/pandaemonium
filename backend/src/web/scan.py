@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 from collections.abc import Callable
@@ -35,17 +36,18 @@ POLICY_VIOLATION = 1008
 TOO_BIG = 1009
 
 
-FRAME_OBSERVERS: list[Callable[[int, dict, SheetScan], None]] = []
+FRAME_OBSERVERS: list[Callable[[int, dict, SheetScan, bytes, float], None]] = []
 
 
-def observed(user_id: int, answer: dict, scan: SheetScan) -> dict:
+def observed(user_id: int, answer: dict, scan: SheetScan, data: bytes, arrived_at: float) -> dict:
     """
-    Shows a frame's answer to whatever watches the user's scans (the card sorter) and returns it.
+    Shows a frame's answer, with the frame itself, to whatever watches the user's scans (the card
+    sorter) and returns it, with the loop time the frame arrived at (before it was recognised).
     Called on the event loop by every socket that scans frames, so observers can drive their
-    machines from the decisions and reach the scan's slots.
+    machines from the decisions, reach the scan's slots and look at the picture.
     """
     for observer in FRAME_OBSERVERS:
-        observer(user_id, answer, scan)
+        observer(user_id, answer, scan, data, arrived_at)
     return answer
 
 
@@ -288,10 +290,11 @@ def _scan_in_transaction(user_id: int, location_id: int | None, deck_id: int | N
                 best = decision.candidates[0]
                 printing_id = best.printing_id if booking.keep_printing or best.basic_land else None
                 booked = _book(session, user_id, location_id, deck_id, best, printing_id, booking) | {"slot": decision.slot}
-                _keep(session, user_id, seen, COUNTED, embedder.name, template, decision.slot, written, frame,
-                      entry_id=booked["entry_id"],
-                      deck_id=deck_id, foil=booked["foil"], printing_id=booked["printing_id"])
-                added.append(booked)
+                capture = _keep(session, user_id, seen, COUNTED, embedder.name, template, decision.slot, written, frame,
+                                entry_id=booked["entry_id"],
+                                deck_id=deck_id, foil=booked["foil"], printing_id=booked["printing_id"])
+                added.append(booked | {"capture_id": capture.id if capture else None,
+                                       "collector_lines": list(seen.collector_lines)})
             else:
                 capture = _keep(session, user_id, seen, OPEN, embedder.name, template, decision.slot, written, frame,
                                 deck_id=deck_id)
@@ -370,6 +373,7 @@ async def scan(websocket: WebSocket) -> None:
     try:
         while True:
             message = await websocket.receive()
+            arrived_at = asyncio.get_running_loop().time()
             if message["type"] == "websocket.disconnect":
                 return
             data = message.get("bytes")
@@ -389,6 +393,6 @@ async def scan(websocket: WebSocket) -> None:
             else:
                 answer = await run_in_threadpool(scan_frame, user_id, location_id, deck_id, data, embedder, scan_state,
                                                  booking, names, check_id)
-                await websocket.send_json(observed(user_id, answer, scan_state))
+                await websocket.send_json(observed(user_id, answer, scan_state, data, arrived_at))
     except WebSocketDisconnect:
         return

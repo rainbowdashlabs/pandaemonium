@@ -135,6 +135,23 @@ def _spans_sheet(template: Template, marker_ids: list[int]) -> bool:
     return _hull_area(template, set(marker_ids)) >= MIN_SPAN_SHARE * _hull_area(template, every)
 
 
+def _padded(rect: Rect) -> Rect:
+    """A slot with SLOT_MARGIN_MM to spare on every side, for cards in sleeves or lying slightly off."""
+    return Rect(rect.x - SLOT_MARGIN_MM, rect.y - SLOT_MARGIN_MM, rect.width + 2 * SLOT_MARGIN_MM,
+                rect.height + 2 * SLOT_MARGIN_MM)
+
+
+def slot_image(frame: np.ndarray, sheet: FoundSheet, index: int, balanced: bool = True) -> np.ndarray:
+    """
+    The slot `index` of a sheet found in one frame, cut out of `frame` with that sheet's mapping and,
+    if `balanced`, balanced with its patches: for comparing two frames of a sheet that did not move,
+    such as the same card with and without an extra light, straightened alike. Unbalanced cuts keep
+    what the camera saw, so a bright spot is not stretched into white.
+    """
+    image = rectify(frame, sheet.homography, _padded(sheet.template.slots[index]), (CARD_WIDTH, CARD_HEIGHT))
+    return sheet.balance.apply(image) if balanced else image
+
+
 def find_sheet(frame: np.ndarray) -> FoundSheet | None:
     """
     Finds a scan sheet by its ArUco markers: at least MIN_MARKERS of one sheet must show and span
@@ -177,8 +194,7 @@ def find_sheet(frame: np.ndarray) -> FoundSheet | None:
         inner = Rect(rect.x + EMPTY_INSET_MM, rect.y + EMPTY_INSET_MM, rect.width - 2 * EMPTY_INSET_MM,
                      rect.height - 2 * EMPTY_INSET_MM)
         occupied = not is_empty(balance.apply(rectify(frame, homography, inner, (55, 80))))
-        padded = Rect(rect.x - SLOT_MARGIN_MM, rect.y - SLOT_MARGIN_MM, rect.width + 2 * SLOT_MARGIN_MM,
-                      rect.height + 2 * SLOT_MARGIN_MM)
+        padded = _padded(rect)
         image = balance.apply(rectify(frame, homography, padded, (CARD_WIDTH, CARD_HEIGHT))) if occupied else None
         slots.append(Slot(corners=project(homography, padded.corners()), occupied=occupied, image=image))
     return FoundSheet(template=template, homography=homography, markers=len(markers), balance=balance, slots=slots)

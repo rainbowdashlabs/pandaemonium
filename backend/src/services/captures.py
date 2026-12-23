@@ -144,6 +144,8 @@ def delete_captures(session: Session, root: Path, captures: list[ScanCapture]) -
         (root / capture.path).unlink(missing_ok=True)
         if capture.surround_path:
             (root / capture.surround_path).unlink(missing_ok=True)
+        if capture.gloss_path:
+            (root / capture.gloss_path).unlink(missing_ok=True)
         session.delete(capture)
     session.flush()
     return len(captures)
@@ -176,3 +178,47 @@ def more_candidates(session: Session, embedder, root: Path, user_id: int, captur
     found, _ = nearest_cards(session, vector, embedder.name, cards=len(taken) + limit)
     pictured = [(candidate, False) for candidate in found if candidate.oracle_id not in taken]
     return [*((candidate, True) for candidate in named), *pictured][:limit]
+
+
+def keep_gloss(root: Path, capture: ScanCapture, image: np.ndarray) -> None:
+    """
+    Keeps the card as the sorter's gloss light showed it next to its capture (`<capture>-gloss.jpg`),
+    so the foil check can be judged later on the kept images; an image that cannot be written
+    keeps nothing (logged).
+    """
+    relative = Path(capture.path).with_name(f"{Path(capture.path).stem}-gloss.jpg")
+    try:
+        encoded, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+        if not encoded:
+            return
+        (root / relative).write_bytes(data.tobytes())
+    except OSError:
+        logger.exception("Keeping a gloss image under %s failed", root)
+        return
+    capture.gloss_path = relative.as_posix()
+
+
+def label_finish(session: Session, user_id: int, capture_id: str, entry_id: int | None, foil: bool | None,
+                 source: str | None) -> ScanCapture | None:
+    """
+    Records on a counted card's capture what the foil check found: the finish where it was sure,
+    the entry that holds the copy now, and the signal that decided (`finishes`, `collector`, `gloss`,
+    or `unsure` when none was sure, so such cards can be found and labelled later). A capture of
+    another user is left alone.
+    """
+    capture = session.get(ScanCapture, capture_id)
+    if capture is None or capture.user_id != user_id:
+        return None
+    if foil is not None:
+        capture.foil = foil
+    if entry_id is not None:
+        capture.entry_id = entry_id
+    capture.foil_source = source or "unsure"
+    return capture
+
+
+def relink_capture(session: Session, user_id: int, capture_id: str, entry_id: int) -> None:
+    """Points a counted card's capture at the entry that holds its copy now, after the copy moved; another user's capture is left alone."""
+    capture = session.get(ScanCapture, capture_id)
+    if capture is not None and capture.user_id == user_id:
+        capture.entry_id = entry_id

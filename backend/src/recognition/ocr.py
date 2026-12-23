@@ -330,8 +330,8 @@ class NameCheck:
         match = match_name(session, read, [candidate.oracle_id for candidate in recognition.candidates])
         collector = self._collector(session, image, frame, recognition.corners, turned, best.oracle_id)
         if collector is not None:
-            text, printing = collector
-            recognition = replace(recognition, read_collector=text)
+            text, printing, lines = collector
+            recognition = replace(recognition, read_collector=text, collector_lines=tuple(lines))
             if printing is not None and self._agrees(printing, recognition, match):
                 return self._by_printing(session, recognition, printing, match)
         if match is None or match.similarity < self._min_similarity:
@@ -376,12 +376,12 @@ class NameCheck:
         return read
 
     def _collector(self, session: Session, image: np.ndarray, frame: np.ndarray | None, corners, turned: bool,
-                   seen_as: str) -> tuple[str, Printing | None] | None:
+                   seen_as: str) -> tuple[str, Printing | None, list[str]] | None:
         """
         The collector line read on the card in the frame, cut out at full detail, and the printing
         it names, if any; remembered like the name. The line is set code, number and language where
-        they are made out (`collector_text`), else everything read there. None without a frame,
-        without corners, or when nothing is read there.
+        they are made out (`collector_text`), else everything read there, followed by the raw lines.
+        None without a frame, without corners, or when nothing is read there.
         """
         if frame is None or not corners:
             return None
@@ -399,8 +399,8 @@ class NameCheck:
             self._sets = set_codes(session)
         parsed = parse_collector(lines, self._sets)
         if parsed is None:
-            return " / ".join(lines), None
-        return collector_text(parsed), find_printing(session, parsed)
+            return " / ".join(lines), None, lines
+        return collector_text(parsed), find_printing(session, parsed), lines
 
     def _agrees(self, printing: Printing, recognition: Recognition, match: NameMatch | None) -> bool:
         """Whether the image search's candidates or a name read by `min_similarity` point to the printing's card as well."""

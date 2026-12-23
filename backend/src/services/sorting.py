@@ -35,6 +35,8 @@ class SortedCard:
     foil: bool = False
     ticked_check_id: int | None = None
     booked: bool = True
+    capture_id: str | None = None
+    collector_lines: tuple[str, ...] = ()
 
     @property
     def ticked(self) -> bool:

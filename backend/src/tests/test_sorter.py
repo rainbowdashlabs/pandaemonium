@@ -1,7 +1,9 @@
+import asyncio
 import contextlib
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
@@ -13,6 +15,7 @@ import main
 import web.sorter
 from db.engine import SessionFactory
 from db.sorters import Sorter
+from recognition.foil import FoilVerdict
 from services.card_data import sync_cards
 from services.sorting import REST_BIN, REVIEW_BIN, bin_place
 from tests.auth_client import app_client, make_user, signed_in
@@ -29,9 +32,16 @@ class FakeScan:
 
     def __init__(self):
         self.released: list[int] = []
+        self.held: list[int] = []
 
     def release(self, slot: int) -> None:
         self.released.append(slot)
+
+    def hold(self, slot: int) -> None:
+        self.held.append(slot)
+
+    def unhold(self, slot: int) -> None:
+        self.held.remove(slot)
 
 
 def frame(status: str, added: bool = False, review: bool = False) -> dict:
@@ -51,6 +61,7 @@ class SorterCase(DatabaseTestCase):
         self.pool = self.stack.enter_context(ThreadPoolExecutor(max_workers=2))
         self.stack.enter_context(mock.patch.object(web.sorter, "SORTERS", SorterHub()))
         self.stack.enter_context(mock.patch.object(web.sorter, "SETTLE_SECONDS", 0.0))
+        self.stack.enter_context(mock.patch.object(web.sorter, "_needs_gloss", return_value=False))
         web.sorter.FRAME_OBSERVERS.append(web.sorter.SORTERS.observe)
         self.stack.callback(web.sorter.FRAME_OBSERVERS.remove, web.sorter.SORTERS.observe)
         make_user("alice")
@@ -208,7 +219,7 @@ class ScanFramesReachTheSorterTest(SorterCase):
     def test_the_scan_socket_and_a_paired_phone_hand_their_answers_to_the_observers(self):
         seen = []
 
-        def record(user_id, answer, scan):
+        def record(user_id, answer, scan, data, arrived_at):
             seen.append((user_id, answer["template"], hasattr(scan, "release")))
 
         answer = frame("seen") | {"width": 640, "height": 480, "slots": [{"status": "seen", "corners": [], "best": None}]}
@@ -491,6 +502,91 @@ class SorterSessionTest(SorterCase):
             self.observe(elves, scan)
             route = self.answer(device, "route", reply="ready")
             self.assertEqual(bin_place(2), (route["row"], route["column"]))
+
+    def test_a_card_of_open_finish_is_looked_at_under_the_gloss_light_before_it_is_routed(self):
+        token = self.pair()
+        scan = FakeScan()
+        checked = []
+
+        def check(session, user_id, card, plain, glossed, reader, root):
+            checked.append((plain, glossed))
+            return replace(card, foil=True), FoilVerdict(True, "gloss")
+
+        with mock.patch.object(web.sorter, "_needs_gloss", return_value=True), mock.patch.object(web.sorter, "check_foil", check), \
+                mock.patch.object(web.sorter, "GLOSS_SETTLE_SECONDS", 0.0), self.device({"authorization": f"Bearer {token}"}) as device:
+            device.send_json(FIRMWARE)
+            self.wait_for(lambda: bool(self.hub().links))
+            self.start(device)
+            self.portal.call(self.hub().observe, self.portal.call(lambda: next(iter(self.hub().sessions))),
+                             frame("counted", added=True), scan, b"plain")
+            on = self.answer(device, "gloss", reply="ok")
+            self.assertTrue(on["on"])
+            self.portal.call(self.hub().observe, self.portal.call(lambda: next(iter(self.hub().sessions))),
+                             frame("counted"), scan, b"glossed")
+            off = self.answer(device, "gloss", reply="ok")
+            self.assertFalse(off["on"])
+            self.answer(device, "route", reply="ready")
+            self.answer(device, "feed", reply="fed")
+            self.wait_for(lambda: next(iter(self.hub().sessions.values())).phase == "waiting")
+            self.assertEqual([(b"plain", b"glossed")], checked)
+            self.assertEqual((True, "gloss"), (self.running()["last"]["foil"], self.running()["last"]["foil_source"]))
+
+    def gloss_session(self, device):
+        device.send_json(FIRMWARE)
+        self.wait_for(lambda: bool(self.hub().links))
+        self.start(device)
+        return self.portal.call(lambda: next(iter(self.hub().sessions)))
+
+    def test_only_a_frame_that_arrived_after_the_light_went_on_counts_and_the_slot_is_held_meanwhile(self):
+        token = self.pair()
+        scan = FakeScan()
+        checked = []
+
+        def check(session, user_id, card, plain, glossed, reader, root):
+            checked.append((plain, glossed))
+            return card, FoilVerdict(None, None)
+
+        with mock.patch.object(web.sorter, "_needs_gloss", return_value=True), mock.patch.object(web.sorter, "check_foil", check), \
+                mock.patch.object(web.sorter, "GLOSS_SETTLE_SECONDS", 0.05), self.device({"authorization": f"Bearer {token}"}) as device:
+            user = self.gloss_session(device)
+            self.portal.call(self.hub().observe, user, frame("counted", added=True), scan, b"plain")
+            self.answer(device, "gloss", reply="ok")
+            self.assertEqual([0], scan.held)
+            early = self.portal.call(lambda: asyncio.get_running_loop().time() - 5.0)
+            self.portal.call(self.hub().observe, user, frame("counted"), scan, b"stale", early)
+            time.sleep(0.2)
+            self.portal.call(self.hub().observe, user, frame("counted"), scan, b"fresh")
+            self.answer(device, "gloss", reply="ok")
+            self.answer(device, "route", reply="ready")
+            self.portal.call(self.hub().observe, user, frame("counted"), scan, b"lit late", early)
+            self.assertEqual([0], scan.held)
+            time.sleep(0.1)
+            self.portal.call(self.hub().observe, user, frame("counted"), scan, b"unlit")
+            self.assertEqual([], scan.held)
+            self.assertEqual([(b"plain", b"fresh")], checked)
+
+    def test_a_refused_gloss_light_is_switched_off_and_sorting_goes_on(self):
+        token = self.pair()
+        scan = FakeScan()
+        with mock.patch.object(web.sorter, "_needs_gloss", return_value=True), self.device({"authorization": f"Bearer {token}"}) as device:
+            user = self.gloss_session(device)
+            self.portal.call(self.hub().observe, user, frame("counted", added=True), scan, b"plain")
+            self.answer(device, "gloss", reply="error", code="busy")
+            off = self.answer(device, "gloss", reply="ok")
+            self.assertFalse(off["on"])
+            self.answer(device, "route", reply="ready")
+
+    def test_a_stop_while_the_light_is_on_switches_it_off_and_ends_stopped(self):
+        token = self.pair()
+        scan = FakeScan()
+        with mock.patch.object(web.sorter, "_needs_gloss", return_value=True), mock.patch.object(web.sorter, "GLOSS_WAIT_SECONDS", 30.0), \
+                self.device({"authorization": f"Bearer {token}"}) as device:
+            user = self.gloss_session(device)
+            self.portal.call(self.hub().observe, user, frame("counted", added=True), scan, b"plain")
+            self.answer(device, "gloss", reply="ok")
+            future = self.pool.submit(lambda: self.alice.post("/api/sorter/session/stop"))
+            commands = {device.receive_json()["type"] for _ in range(2)}
+            self.assertEqual({"gloss", "stop"}, commands)
 
     def test_a_failing_sorter_ends_the_session_with_its_error(self):
         token = self.pair()

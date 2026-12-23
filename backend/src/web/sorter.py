@@ -1,12 +1,13 @@
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
@@ -15,12 +16,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from db.engine import SessionFactory
 from db.sorters import Sorter
 from recognition.scan import SheetScan
+from services.foil_check import check_foil, finish_known
 from services.sort_plans import Placement, PlanRejected, apply_placement, own_plan, plan_bin_for
 from services.sorting import BINS, SortedCard, bin_place, choose_bin
 from web.auth import CurrentUser
 from web.scan import FRAME_OBSERVERS, POLICY_VIOLATION, signed_in_user_id, trusted_origin
+from web.settings import settings
 
 router = APIRouter(tags=["sorter"])
+logger = logging.getLogger(__name__)
 
 PAIRING_MINUTES = 10
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -40,6 +44,9 @@ HISTORY = 50
 WATCH_QUEUE = 100
 OBSERVATION_QUEUE = 200
 SCAN_HANDOVER_SECONDS = 2.0
+GLOSS_SETTLE_SECONDS = 0.25
+GLOSS_WAIT_SECONDS = 2.0
+FRAME_POLL_SECONDS = 0.05
 CODE_TEXT = 32
 CALIBRATION_FIELDS = ("feedStroke", "feedHandover", "tiltAngle", "tiltCentre")
 JOG_AXES = ("feed", "field", "sled")
@@ -127,7 +134,8 @@ class SortSession:
     user's scan socket (the computer's camera or a paired phone) recognises:
     1. home the sled and feed the first card into the field;
     2. wait for the scan's decision on the field's slot: counted, or sent to review;
-    3. choose the card's bin by the session's plan and move the sled there (`route`);
+    3. settle whether a counted card is foil (card data, collector line, then the gloss light:
+       `_check_foil`), choose the card's bin by the session's plan and move the sled there (`route`);
     4. feed: the card falls into its bin, the next one comes into the field. Frames from before the
        feed are dropped at once; if no decision came within SETTLE_SECONDS after it, the old card
        still counts as lying there, so the slot is released and the next card counts even if it is
@@ -165,6 +173,12 @@ class SortSession:
     scan: SheetScan | None = None
     decided_since_feed: bool = False
     scan_seen_at: float = 0.0
+    frame: bytes | None = None
+    held_scan: SheetScan | None = None
+    unhold_after: float | None = None
+    frame_at: float = 0.0
+    reader: object | None = None
+    foil: dict | None = None
     ending: tuple[str, str | None] = ("stopped", None)
 
     def view(self) -> dict:
@@ -245,7 +259,7 @@ class SorterHub:
             if session.sorter_id == sorter_id:
                 session.end("error", reason)
 
-    def observe(self, user_id: int, answer: dict, scan: SheetScan) -> None:
+    def observe(self, user_id: int, answer: dict, scan: SheetScan, data: bytes = b"", arrived_at: float | None = None) -> None:
         """
         Passes a frame of the user's scan to their running session, if it shows the sorter's field:
         its status and the decision on the field's slot. A frame whose booking of the field's card was
@@ -278,7 +292,8 @@ class SorterHub:
             if item.get("slot") == FIELD_SLOT:
                 decided = SortedCard(review=False, card=item.get("card"), entry_id=item.get("entry_id"),
                                      deck_id=item.get("deck_id"), printing_id=item.get("printing_id"),
-                                     foil=bool(item.get("foil")))
+                                     foil=bool(item.get("foil")), capture_id=item.get("capture_id"),
+                                     collector_lines=tuple(item.get("collector_lines") or ()))
         for item in answer.get("ticked", ()):
             if item.get("slot") == FIELD_SLOT:
                 decided = SortedCard(review=False, card=item.get("card"), printing_id=(item.get("card") or {}).get("printing_id"),
@@ -286,6 +301,11 @@ class SorterHub:
         for item in answer.get("reviews", ()):
             if item.get("slot") == FIELD_SLOT:
                 decided = SortedCard(review=True, card=None)
+        if data and (session.scan is None or scan is session.scan):
+            session.frame = data
+            session.frame_at = arrived_at if arrived_at is not None else asyncio.get_running_loop().time()
+            if session.unhold_after is not None and session.frame_at >= session.unhold_after and session.held_scan is scan:
+                _let_go(session, scan)
         session.observe(Observation(status, decided), scan)
 
 
@@ -374,6 +394,88 @@ def _apply(user_id: int, placement: Placement, card: SortedCard) -> tuple[dict, 
         return {"entry_id": card.entry_id, "location_id": None, "check_id": None}, "booking.failed"
 
 
+async def _gloss_frame(session: SortSession) -> bytes | None:
+    """
+    A frame of the field with the gloss light on. The scan holds the field's slot meanwhile, so the
+    lit card is neither counted again nor taken as gone; the light goes on, the first frame that
+    arrived GLOSS_SETTLE_SECONDS after that is taken, and the light goes off again whatever happens,
+    a refused command or a stop included. The slot is let go by `SorterHub.observe` once a frame
+    that arrived GLOSS_SETTLE_SECONDS after the light went off has been seen, which the scan still
+    handled as held; so the first frame it counts with again is an unlit one. Should no frame come,
+    it is let go after GLOSS_WAIT_SECONDS more. None when no lit frame arrives within GLOSS_WAIT_SECONDS.
+    """
+    loop = asyncio.get_running_loop()
+    scan = session.scan
+    if scan is not None:
+        scan.hold(FIELD_SLOT)
+    try:
+        await session.link.command("gloss", on=True)
+        lit_at = loop.time() + GLOSS_SETTLE_SECONDS
+        while loop.time() < lit_at + GLOSS_WAIT_SECONDS:
+            if session.frame_at >= lit_at and session.frame is not None:
+                return session.frame
+            await asyncio.sleep(FRAME_POLL_SECONDS)
+        return None
+    finally:
+        try:
+            await session.link.command("gloss", on=False)
+        except DeviceError:
+            logger.warning("Switching the gloss light of sorter %s off failed", session.sorter_id)
+        if scan is not None:
+            session.held_scan, session.unhold_after = scan, loop.time() + GLOSS_SETTLE_SECONDS
+            loop.call_later(GLOSS_SETTLE_SECONDS + GLOSS_WAIT_SECONDS, _let_go, session, scan)
+
+
+def _let_go(session: SortSession, scan: SheetScan) -> None:
+    """Lets the field's slot go, if it is still held for this scan."""
+    if session.held_scan is scan:
+        scan.unhold(FIELD_SLOT)
+        session.held_scan, session.unhold_after = None, None
+
+
+def _foil(user_id: int, card: SortedCard, plain: bytes | None, glossed: bytes | None, reader) -> tuple[SortedCard, dict]:
+    """
+    Settles the card's finish and rebooks a copy booked in the wrong one; the card as it was, with
+    no verdict, if anything in that fails (logged): the check is a help, and sorting goes on without it.
+    """
+    try:
+        with SessionFactory.begin() as session:
+            booked, verdict = check_foil(session, user_id, card, plain, glossed, reader,
+                                         settings.captures_dir if settings.captures_enabled else None)
+            return booked, {"foil": verdict.foil, "source": verdict.source}
+    except Exception:
+        logger.exception("The foil check of a sorted card failed")
+        return card, {"foil": None, "source": None}
+
+
+def _needs_gloss(card: SortedCard) -> bool:
+    try:
+        with SessionFactory() as session:
+            return not finish_known(session, card)
+    except SQLAlchemyError:
+        return False
+
+
+async def _check_foil(session: SortSession, card: SortedCard) -> SortedCard:
+    """
+    Settles whether a counted card is foil before it is routed, so the plan's foil and price rules
+    see its real finish: from the card data where its printing has one finish only, else from the
+    collector line and the gloss light. A card to review is left alone.
+    """
+    if card.review:
+        return card
+    plain = session.frame
+    glossed = None
+    if await run_in_threadpool(_needs_gloss, card):
+        try:
+            glossed = await _gloss_frame(session)
+        except DeviceError as failed:
+            logger.warning("The gloss light of sorter %s failed: %s", session.sorter_id, failed.code)
+    booked, verdict = await run_in_threadpool(_foil, session.user_id, card, plain, glossed, session.reader)
+    session.foil = verdict
+    return booked
+
+
 def _set(session: SortSession, state: str, reason: str | None = None) -> None:
     session.state, session.reason = state, reason
     SORTERS.publish(session.user_id, session.view())
@@ -404,6 +506,7 @@ async def _run(session: SortSession) -> None:
                 continue
             refed = False
             await session.resumed.wait()
+            result = await _check_foil(session, result)
             placement, unread = await run_in_threadpool(_decide, session.user_id, session.plan_id, result)
             row, column = bin_place(placement.bin)
             await _route(session, row, column)
@@ -411,13 +514,19 @@ async def _run(session: SortSession) -> None:
             placed, failed = await run_in_threadpool(_apply, session.user_id, placement, result)
             session.counts[placement.bin] += 1
             session.history = [*session.history, {"bin": placement.bin, "review": result.review, "card": result.card,
+                                                  "foil": None if result.review else result.foil,
+                                                  "foil_source": (session.foil or {}).get("source"),
                                                   "problem": result.problem or unread or failed, **placed}][-HISTORY:]
+            session.foil = None
             SORTERS.publish(session.user_id, session.view())
     except DeviceError as failed:
         _set(session, "error", failed.code)
     except asyncio.CancelledError:
         _set(session, *session.ending)
         raise
+    except Exception:
+        logger.exception("The sorting session of user %s failed", session.user_id)
+        _set(session, "error", "internal")
     finally:
         if SORTERS.sessions.get(session.user_id) is session:
             SORTERS.sessions.pop(session.user_id, None)
@@ -603,7 +712,7 @@ def _own_plan(user_id: int, plan_id: int) -> None:
 
 
 @router.post("/sorter/session", status_code=201)
-async def start_session(start: SessionStart, user: CurrentUser) -> dict:
+async def start_session(start: SessionStart, user: CurrentUser, request: Request) -> dict:
     """
     Starts sorting with one of the user's connected sorters, by one of the user's bin plans (without
     one, cards to review go into bin 0 and all others into the last); the scan page must be
@@ -617,7 +726,8 @@ async def start_session(start: SessionStart, user: CurrentUser) -> dict:
     link = SORTERS.links.get(start.sorter_id)
     if link is None:
         raise HTTPException(status_code=409, detail="sorter.offline")
-    session = SortSession(user_id=user.id, sorter_id=start.sorter_id, link=link, plan_id=start.plan_id)
+    session = SortSession(user_id=user.id, sorter_id=start.sorter_id, link=link, plan_id=start.plan_id,
+                          reader=getattr(request.app.state, "name_reader", None))
     SORTERS.sessions[user.id] = session
     session.task = asyncio.create_task(_run(session))
     SORTERS.publish(user.id, session.view())

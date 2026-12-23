@@ -165,13 +165,22 @@ class _Slots:
         self.decided: list[np.ndarray | None] = [None] * count
         self.previous: list[np.ndarray | None] = [None] * count
         self.kinds = [SlotStatus.SEEN] * count
+        self.rebase = [False] * count
 
     def observe(self, recognitions: list[Recognition], prints: list[np.ndarray | None],
-                moving: list[np.ndarray | None]) -> tuple[list[SlotView], list[SlotDecision]]:
+                moving: list[np.ndarray | None], held: set[int] = frozenset()) -> tuple[list[SlotView], list[SlotDecision]]:
         views, decisions = [], []
         for slot, (tracker, recognition) in enumerate(zip(self.trackers, recognitions)):
-            decided = self.decided[slot]
             changed = prints[slot] if prints[slot] is not None else moving[slot]
+            if slot in held:
+                self.rebase[slot] = True
+                counted = tracker.counted is not None
+                views.append(SlotView(recognition, self.kinds[slot] if counted else SlotStatus.SEEN))
+                continue
+            if self.rebase[slot] and tracker.counted is not None and changed is not None:
+                self.decided[slot] = changed
+            self.rebase[slot] = False
+            decided = self.decided[slot]
             if tracker.counted is not None and decided is not None and changed is not None \
                     and float(np.abs(decided - changed).mean()) >= CHANGED_SLOT_DIFFERENCE:
                 tracker.release()
@@ -239,8 +248,23 @@ class SheetScan:
         self._free = _Slots(1, min_margin, gone_frames=2)
         self._since_sheet = LOST_SHEET_FRAMES
         self._released: set[int] = set()
+        self._held: set[int] = set()
         self.decided_slots: list[int] = []
         self._releasing = threading.Lock()
+
+    def hold(self, slot: int) -> None:
+        """
+        Keeps a sheet's slot as it is while something lights it up on purpose (the sorter's gloss
+        light): its frames are neither counted nor taken as the card leaving. The first frame after
+        `unhold` becomes the decided card's new likeness, so the light going off does not count it
+        again either.
+        """
+        with self._releasing:
+            self._held.add(slot)
+
+    def unhold(self, slot: int) -> None:
+        with self._releasing:
+            self._held.discard(slot)
 
     def release(self, slot: int) -> None:
         """
@@ -314,4 +338,6 @@ class SheetScan:
             self._template = template
             self._sheet = _Slots(len(recognitions), self._min_margin, gone_frames=1)
         self._sheet.previous = list(current) if current is not None else [None] * len(recognitions)
-        return self._sheet.observe(recognitions, prints, moving)
+        with self._releasing:
+            held = set(self._held)
+        return self._sheet.observe(recognitions, prints, moving, held)

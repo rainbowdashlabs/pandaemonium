@@ -8,6 +8,7 @@ from db.cards import Card, Printing
 from db.collection import CollectionEntry
 from db.decks import Deck, DeckCard
 from db.sort_plans import SortPlan, SortPlanBin
+from services.captures import relink_capture
 from services.collection import CollectionRejected, add_cards, change_entry, own_entry, own_location
 from services.deck_checks import CheckRejected, check_result, own_check, running_check, tick
 from services.decks import DeckRejected, own_deck
@@ -194,6 +195,8 @@ def apply_placement(session: Session, user_id: int, placement: Placement, card: 
         try:
             entry_id = _move_one_copy(session, user_id, card.entry_id, placement.location_id)
             location_id = placement.location_id
+            if card.capture_id:
+                relink_capture(session, user_id, card.capture_id, entry_id)
         except CollectionRejected:
             pass
     check_id = None

@@ -17,7 +17,9 @@ class ScanCapture(Base):
     around the card before it was cut out, so cutting out can be measured again. The links to the collection entry and the deck are
     cleared when those go; the capture stays. `outcome` is counted, picked, dismissed or open (a
     review not answered yet). A rescan stores what the current recognition sees in the `rescan_`
-    fields and whether that differs.
+    fields and whether that differs. A card the sorter looked at under its gloss light keeps that
+    image too (`gloss_path`), and `foil_source` holds which signal decided its finish (`finishes`,
+    `collector`, `gloss`, or `unsure`).
     """
 
     __tablename__ = "scan_capture"
@@ -27,6 +29,8 @@ class ScanCapture(Base):
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     path: Mapped[str] = mapped_column(Text)
     surround_path: Mapped[str | None] = mapped_column(Text)
+    gloss_path: Mapped[str | None] = mapped_column(Text)
+    foil_source: Mapped[str | None] = mapped_column(String(16))
     outcome: Mapped[str] = mapped_column(String(16))
     oracle_id: Mapped[str | None] = mapped_column(ForeignKey("card.oracle_id", ondelete="SET NULL"))
     printing_id: Mapped[str | None] = mapped_column(ForeignKey("printing.scryfall_id", ondelete="SET NULL"))
