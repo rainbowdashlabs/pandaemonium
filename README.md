@@ -378,6 +378,42 @@ column farthest from the home switch at the left, 2 the nearest). Bin `row × 3 
 Pandaemonium is that bin. The sled stays within 165 mm of the switch; `calibrate` refuses columns
 beyond that, a handover longer than the stroke, and tilts that would leave the servo's range.
 
+#### Sorting
+
+1. **Pair:** under "Sortierer", "Sortierer koppeln" shows a code for the sorter's setup page. Once
+   paired, the sorter appears there with whether it is connected. The same page renames and
+   removes it, runs the homing, feeds one card, tilts, drives to each bin and jogs the axes, switches
+   the lights, and reads and saves the calibration.
+2. **Plan the bins:** under "Sortierer → Fachpläne", a plan defines the six bins.
+   - Bin 1 takes every card the scan is unsure of or could not book (none left in stock, refused by
+     the deck); bin 6 every card no rule took.
+   - Bins 2 to 5 are tried in order. Each holds rules, any of which may match, and each rule
+     holds conditions that must all hold: a running deck check needing the card (which also ticks
+     it there), a deck, a location the card already lies at, more than N copies, colours, a type
+     word, rarity, set, mana value, price and foil.
+   - A bin with a location moves the copy of a card counted into the collection there. Cards booked
+     into a deck or a deck check stay as the scan booked them.
+   - Without a plan, unsure cards go to bin 1 and everything else to bin 6.
+3. **Sort:** open the scan page with the camera (or the phone) on the sorter's field and press
+   "Sortieren starten". The sorter homes, feeds a card, waits for the scan to book it, drives the
+   sled and tilts the card into its bin, and feeds the next. Cards are booked by the scan page's
+   target and switches (location, deck or deck check, foil), as when scanning by hand.
+   - The panel shows how many cards each bin got and the card sorted last.
+   - Pause takes effect after the card in hand; Stop halts the session and the sorter at once. The
+     session pauses by itself when a card is not recognised, no frames arrive, or every booking
+     would fail alike (a finished deck check, a deleted target), and ends when the stack is empty,
+     on a sorter error or when the sorter is gone. The panel shows the reason.
+   - Undo takes the last card's copy out of the collection and its tick off a deck check; the card
+     itself stays in its bin. Cards booked into a deck are taken back on the deck page.
+4. **Review bin:** cards in bin 1 are on the scan page's review list with their picture. Picking
+   the right card books it; while a plan is running, the page shows which bin it belongs in and
+   books it to that bin's location.
+
+**Foils:** a card whose printing exists only as foil or only as non-foil is booked as such. For any
+other, the star (★) or dot (•) of its collector line decides, and else a second picture under the
+gloss LED: foil shows changing colours where plain card shows a white sheen. When none of these is sure,
+the card stays booked as the scan's foil switch set it, and its scan is marked as unsure.
+
 ### Deck analysis
 
 The analysis checks a deck against targets kept in `backend/src/config/analysis.toml`:
