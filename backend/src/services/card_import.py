@@ -133,6 +133,8 @@ def printing_row(card: dict, now: datetime) -> dict:
         "image_normal": _image(card, "normal"),
         "image_art_crop": _image(card, "art_crop"),
         **_prices(card),
+        "rarity": str(card["rarity"])[:16] if card.get("rarity") else None,
+        "finishes": [str(finish)[:16] for finish in card.get("finishes") or ()],
         "updated_at": now,
     }
 

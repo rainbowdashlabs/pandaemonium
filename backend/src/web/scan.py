@@ -174,7 +174,8 @@ def _book(session, user_id: int, location_id: int | None, deck_id: int | None, b
                                  booking.from_stock, booking.foil)
         entry, source = scanned.entry, scanned.source
     printing = session.get(Printing, entry.printing_id) if entry.printing_id else None
-    return {"entry_id": entry.id, "quantity": entry.quantity, "set_code": printing.set_code if printing else None,
+    return {"entry_id": entry.id, "deck_id": deck_id, "quantity": entry.quantity,
+            "set_code": printing.set_code if printing else None,
             "printing_id": entry.printing_id, "card": candidate_view(best), "foil": entry.foil,
             "source": {"location_id": source.location_id, "printing_id": source.printing_id, "foil": source.foil}
             if source else None}
@@ -281,7 +282,8 @@ def _scan_in_transaction(user_id: int, location_id: int | None, deck_id: int | N
                 line = tick(session, check, best.oracle_id, best.printing_id)
                 _keep(session, user_id, seen, CHECKED, embedder.name, template, decision.slot, written, frame,
                       deck_id=deck_id, printing_id=best.printing_id)
-                ticked.append({"slot": decision.slot, "card": candidate_view(best), "scanned": line.scanned})
+                ticked.append({"slot": decision.slot, "card": candidate_view(best), "scanned": line.scanned,
+                               "check_id": check.id})
             elif decision.event == ScanEvent.ACCEPTED:
                 best = decision.candidates[0]
                 printing_id = best.printing_id if booking.keep_printing or best.basic_land else None

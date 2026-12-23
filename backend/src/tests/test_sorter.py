@@ -1,7 +1,9 @@
 import contextlib
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest import mock
 
 import anyio.from_thread
@@ -11,9 +13,11 @@ import main
 import web.sorter
 from db.engine import SessionFactory
 from db.sorters import Sorter
+from services.card_data import sync_cards
 from services.sorting import REST_BIN, REVIEW_BIN, bin_place
 from tests.auth_client import app_client, make_user, signed_in
 from tests.database import DatabaseTestCase
+from tests.scryfall_fixtures import LLANOWAR, FakeScryfall
 from web.sorter import SORTERS, SorterHub, token_hash
 
 ORIGIN = {"origin": "http://testserver"}
@@ -460,6 +464,33 @@ class SorterSessionTest(SorterCase):
             self.assertEqual("waiting", self.running()["phase"])
             self.observe(frame("counted", added=True), first)
             self.answer(device, "route", reply="ready")
+
+    def test_a_session_sorts_by_its_plan_and_refuses_a_foreign_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sync_cards(SessionFactory, FakeScryfall().client(), Path(directory))
+        plan = self.alice.post("/api/sort-plans", json={"name": "Typen", "bins": {"2": {"rules": [
+            {"conditions": [{"kind": "type", "word": "Creature"}]}]}}}).json()["id"]
+        token = self.pair()
+        scan = FakeScan()
+        with self.device({"authorization": f"Bearer {token}"}) as device:
+            device.send_json(FIRMWARE)
+            self.wait_for(lambda: bool(self.hub().links))
+            sorter_id = self.alice.get("/api/sorters").json()[0]["id"]
+            self.assertEqual(404, self.bob.post("/api/sorter/session",
+                                                json={"sorter_id": sorter_id, "plan_id": plan}).status_code)
+            bobs = self.bob.post("/api/sort-plans", json={"name": "Bob", "bins": {}}).json()["id"]
+            self.assertEqual(404, self.alice.post("/api/sorter/session",
+                                                  json={"sorter_id": sorter_id, "plan_id": bobs}).status_code)
+            self.assertEqual(201, self.alice.post("/api/sorter/session",
+                                                  json={"sorter_id": sorter_id, "plan_id": plan}).status_code)
+            self.answer(device, "home", reply="homed")
+            self.answer(device, "feed", reply="fed")
+            self.wait_for(lambda: next(iter(self.hub().sessions.values())).phase == "waiting")
+            elves = frame("counted", added=True)
+            elves["added"][0]["card"] = {"oracle_id": LLANOWAR, "name": "Llanowar Elves"}
+            self.observe(elves, scan)
+            route = self.answer(device, "route", reply="ready")
+            self.assertEqual(bin_place(2), (route["row"], route["column"]))
 
     def test_a_failing_sorter_ends_the_session_with_its_error(self):
         token = self.pair()

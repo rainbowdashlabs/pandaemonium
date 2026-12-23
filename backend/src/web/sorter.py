@@ -10,10 +10,12 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from db.engine import SessionFactory
 from db.sorters import Sorter
 from recognition.scan import SheetScan
+from services.sort_plans import Placement, PlanRejected, apply_placement, own_plan, plan_bin_for
 from services.sorting import BINS, SortedCard, bin_place, choose_bin
 from web.auth import CurrentUser
 from web.scan import FRAME_OBSERVERS, POLICY_VIOLATION, signed_in_user_id, trusted_origin
@@ -125,12 +127,15 @@ class SortSession:
     user's scan socket (the computer's camera or a paired phone) recognises:
     1. home the sled and feed the first card into the field;
     2. wait for the scan's decision on the field's slot: counted, or sent to review;
-    3. choose the card's bin and move the sled there (`route`);
+    3. choose the card's bin by the session's plan and move the sled there (`route`);
     4. feed: the card falls into its bin, the next one comes into the field. Frames from before the
        feed are dropped at once; if no decision came within SETTLE_SECONDS after it, the old card
        still counts as lying there, so the slot is released and the next card counts even if it is
        the same card;
-    5. go on with 2.
+    5. once the card lies in its bin, book what the bin does: a card counted into the collection
+       moves to the bin's location, a card sorted for a deck check counts for it. The history keeps
+       the entry that holds the copy afterwards (`entry_id`, `location_id`), for undoing it there;
+    6. go on with 2.
     A card the scan recognised but could not book (no copy in stock, a refused deck) goes to the
     review bin with its problem. A pause takes effect after the card in hand: nothing is routed or
     fed until the session is resumed, and the waiting does not run into a timeout meanwhile.
@@ -148,6 +153,7 @@ class SortSession:
     user_id: int
     sorter_id: int
     link: DeviceLink
+    plan_id: int | None = None
     state: str = "starting"
     phase: str = "homing"
     reason: str | None = None
@@ -163,7 +169,8 @@ class SortSession:
 
     def view(self) -> dict:
         """The session as the scan page shows it."""
-        return {"type": "session", "sorter_id": self.sorter_id, "state": self.state, "phase": self.phase,
+        return {"type": "session", "sorter_id": self.sorter_id, "plan_id": self.plan_id, "state": self.state,
+                "phase": self.phase,
                 "reason": self.reason, "counts": list(self.counts),
                 "last": self.history[-1] if self.history else None}
 
@@ -267,9 +274,15 @@ class SorterHub:
         slots = answer.get("slots") or []
         status = slots[FIELD_SLOT]["status"] if len(slots) > FIELD_SLOT else "empty"
         decided = None
-        for item in (*answer.get("added", ()), *answer.get("ticked", ())):
+        for item in answer.get("added", ()):
             if item.get("slot") == FIELD_SLOT:
-                decided = SortedCard(review=False, card=item.get("card"))
+                decided = SortedCard(review=False, card=item.get("card"), entry_id=item.get("entry_id"),
+                                     deck_id=item.get("deck_id"), printing_id=item.get("printing_id"),
+                                     foil=bool(item.get("foil")))
+        for item in answer.get("ticked", ()):
+            if item.get("slot") == FIELD_SLOT:
+                decided = SortedCard(review=False, card=item.get("card"), printing_id=(item.get("card") or {}).get("printing_id"),
+                                     ticked_check_id=item.get("check_id"))
         for item in answer.get("reviews", ()):
             if item.get("slot") == FIELD_SLOT:
                 decided = SortedCard(review=True, card=None)
@@ -342,6 +355,25 @@ async def _route(session: SortSession, row: int, column: int) -> None:
         await session.link.command("route", row=row, column=column)
 
 
+def _decide(user_id: int, plan_id: int | None, card: SortedCard) -> tuple[Placement, str | None]:
+    """The card's bin by the session's plan; the default bins, with the reason, if the plan cannot be read."""
+    try:
+        with SessionFactory() as session:
+            return plan_bin_for(session, user_id, plan_id, card), None
+    except (SQLAlchemyError, ValueError):
+        return Placement(choose_bin(card)), "plan.unreadable"
+
+
+def _apply(user_id: int, placement: Placement, card: SortedCard) -> tuple[dict, str | None]:
+    """What sorting the card into its bin books, once it lies there; nothing, with the reason, if that fails."""
+    try:
+        with SessionFactory.begin() as session:
+            placed = apply_placement(session, user_id, placement, card)
+            return {"entry_id": placed.entry_id, "location_id": placed.location_id, "check_id": placed.check_id}, None
+    except (SQLAlchemyError, ValueError):
+        return {"entry_id": card.entry_id, "location_id": None, "check_id": None}, "booking.failed"
+
+
 def _set(session: SortSession, state: str, reason: str | None = None) -> None:
     session.state, session.reason = state, reason
     SORTERS.publish(session.user_id, session.view())
@@ -372,13 +404,14 @@ async def _run(session: SortSession) -> None:
                 continue
             refed = False
             await session.resumed.wait()
-            bin_index = choose_bin(result)
-            row, column = bin_place(bin_index)
+            placement, unread = await run_in_threadpool(_decide, session.user_id, session.plan_id, result)
+            row, column = bin_place(placement.bin)
             await _route(session, row, column)
             await _feed(session)
-            session.counts[bin_index] += 1
-            session.history = [*session.history, {"bin": bin_index, "review": result.review, "card": result.card,
-                                                  "problem": result.problem}][-HISTORY:]
+            placed, failed = await run_in_threadpool(_apply, session.user_id, placement, result)
+            session.counts[placement.bin] += 1
+            session.history = [*session.history, {"bin": placement.bin, "review": result.review, "card": result.card,
+                                                  "problem": result.problem or unread or failed, **placed}][-HISTORY:]
             SORTERS.publish(session.user_id, session.view())
     except DeviceError as failed:
         _set(session, "error", failed.code)
@@ -558,18 +591,33 @@ async def command_sorter(sorter_id: int, command: SorterCommand, user: CurrentUs
 
 class SessionStart(BaseModel):
     sorter_id: int
+    plan_id: int | None = None
+
+
+def _own_plan(user_id: int, plan_id: int) -> None:
+    try:
+        with SessionFactory() as session:
+            own_plan(session, user_id, plan_id)
+    except PlanRejected as rejected:
+        raise HTTPException(status_code=404, detail=str(rejected)) from rejected
 
 
 @router.post("/sorter/session", status_code=201)
 async def start_session(start: SessionStart, user: CurrentUser) -> dict:
-    """Starts sorting with one of the user's connected sorters; the scan page must be scanning the sorter's field."""
+    """
+    Starts sorting with one of the user's connected sorters, by one of the user's bin plans (without
+    one, cards to review go into bin 0 and all others into the last); the scan page must be
+    scanning the sorter's field.
+    """
     await run_in_threadpool(_own_sorter, user.id, start.sorter_id)
+    if start.plan_id is not None:
+        await run_in_threadpool(_own_plan, user.id, start.plan_id)
     if user.id in SORTERS.sessions:
         raise HTTPException(status_code=409, detail="sorter.sessionRunning")
     link = SORTERS.links.get(start.sorter_id)
     if link is None:
         raise HTTPException(status_code=409, detail="sorter.offline")
-    session = SortSession(user_id=user.id, sorter_id=start.sorter_id, link=link)
+    session = SortSession(user_id=user.id, sorter_id=start.sorter_id, link=link, plan_id=start.plan_id)
     SORTERS.sessions[user.id] = session
     session.task = asyncio.create_task(_run(session))
     SORTERS.publish(user.id, session.view())

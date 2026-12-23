@@ -12,6 +12,7 @@ from web.decks import router as decks_router
 from web.pairing import router as pairing_router
 from web.recognition import router as recognition_router
 from web.scan import router as scan_router
+from web.sort_plans import router as sort_plans_router
 from web.sorter import router as sorter_router
 from web.templates import router as templates_router
 
@@ -29,6 +30,7 @@ api.include_router(recognition_router)
 api.include_router(scan_router)
 api.include_router(pairing_router)
 api.include_router(sorter_router)
+api.include_router(sort_plans_router)
 api.include_router(builder_router)
 api.include_router(captures_router)
 api.include_router(templates_router)

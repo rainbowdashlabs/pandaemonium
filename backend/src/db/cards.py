@@ -44,7 +44,11 @@ class Card(Base):
 
 
 class Printing(Base):
-    """One printing of a card in a set, with its images; `printed_name` is the name printed on a non-English printing."""
+    """
+    One printing of a card in a set, with its images; `printed_name` is the name printed on a
+    non-English printing, `rarity` Scryfall's rarity (common, uncommon, rare, mythic, special, bonus)
+    and `finishes` the finishes it was printed in (nonfoil, foil, etched).
+    """
 
     __tablename__ = "printing"
 
@@ -62,6 +66,8 @@ class Printing(Base):
     price_eur_foil: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     price_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     price_usd_foil: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    rarity: Mapped[str | None] = mapped_column(String(16))
+    finishes: Mapped[list[str]] = mapped_column(ARRAY(String(16)), default=list)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
