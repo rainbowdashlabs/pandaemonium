@@ -1571,11 +1571,15 @@ def write_3mf(path: Path, parts: list[tuple[str, bpy.types.Mesh, str]]) -> None:
             archive.writestr(zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0)), text, zipfile.ZIP_DEFLATED)
 
 
-def export_parts(folder: Path) -> list[Path]:
+def export_parts(folder: Path, turns: dict[str, tuple[float, float, float]] | None = None,
+                 not_printed: tuple[str, ...] = NOT_PRINTED) -> list[Path]:
     """
     Writes every printed part in its printing position: the multi-colour base and hood as 3MF,
     everything else as binary STL (one file for each kind of part; the README lists how many).
+    `turns` adds printing positions to PRINT_TURNS, and parts whose names start with an entry of
+    `not_printed` (bought parts shown in the scene) are left out.
     """
+    turns = {**PRINT_TURNS, **(turns or {})}
     folder.mkdir(parents=True, exist_ok=True)
     written = []
     grouped = {name for names, _ in PRINT_GROUPS.values() for name in names}
@@ -1590,10 +1594,10 @@ def export_parts(folder: Path) -> list[Path]:
             bpy.data.meshes.remove(data)
     for part in bpy.data.objects:
         if (part.type != "MESH" or part.name in grouped or part.name in PRINT_DUPLICATES
-                or part.name.startswith(("_", *NOT_PRINTED))):
+                or part.name.startswith(("_", *not_printed))):
             continue
         lying = part.name.startswith("hub")
-        data = printable_mesh(part, PRINT_TURNS.get(part.name, (90.0, 0.0, 0.0) if lying else (0.0, 0.0, 0.0)))
+        data = printable_mesh(part, turns.get(part.name, (90.0, 0.0, 0.0) if lying else (0.0, 0.0, 0.0)))
         settle([data])
         path = folder / f"{part.name.removesuffix('_0')}.stl"
         write_stl(path, data)
