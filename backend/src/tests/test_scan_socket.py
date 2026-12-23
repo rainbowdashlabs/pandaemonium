@@ -229,7 +229,7 @@ class ScanSocketTest(DatabaseTestCase):
             socket.send_bytes(self.elves)
             socket.receive_json()
             socket.send_bytes(self.elves)
-            self.assertEqual({"type": "error", "detail": "location.notFound"}, socket.receive_json())
+            self.assertEqual({"type": "error", "detail": "location.notFound", "decided": [0]}, socket.receive_json())
 
     def test_an_origin_allowed_in_the_settings_may_scan(self):
         with mock.patch.object(settings, "cors_origins", "https://cards.example"):

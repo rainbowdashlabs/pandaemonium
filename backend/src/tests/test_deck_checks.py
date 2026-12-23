@@ -163,7 +163,7 @@ class DeckCheckTest(DatabaseTestCase):
                 watch.receive_json()
                 self.assertEqual(204, self.alice.delete(f"/api/checks/{check['id']}").status_code)
                 phone.send_bytes(self.elves)
-                self.assertEqual({"type": "error", "detail": "check.notFound"}, phone.receive_json())
+                self.assertEqual({"type": "error", "detail": "check.notFound", "decided": []}, phone.receive_json())
                 watch.receive_json()
             watch.receive_json()
             watch.send_text('{"foil": "yes"}')

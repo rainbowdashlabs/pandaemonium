@@ -1,5 +1,6 @@
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -32,6 +33,20 @@ router = APIRouter(tags=["scan"])
 
 POLICY_VIOLATION = 1008
 TOO_BIG = 1009
+
+
+FRAME_OBSERVERS: list[Callable[[int, dict, SheetScan], None]] = []
+
+
+def observed(user_id: int, answer: dict, scan: SheetScan) -> dict:
+    """
+    Shows a frame's answer to whatever watches the user's scans (the card sorter) and returns it.
+    Called on the event loop by every socket that scans frames, so observers can drive their
+    machines from the decisions and reach the scan's slots.
+    """
+    for observer in FRAME_OBSERVERS:
+        observer(user_id, answer, scan)
+    return answer
 
 
 def trusted_origin(websocket: WebSocket) -> bool:
@@ -216,19 +231,21 @@ def scan_frame(user_id: int, location_id: int | None, deck_id: int | None, data:
     printing, so reprints of a card share one entry. Into the collection at the location, or, with
     a deck, onto its main board and to its location, taken from the stock if wanted (see
     `scan_into_deck`). A database conflict, such as a deadlock with an undo of the same card,
-    rolls the frame back and is reported. With a running deck check (`check_id`) nothing is booked:
+    rolls the frame back and is reported; such an error names the slots whose cards were decided
+    before it (`decided`), which then count as seen. With a running deck check (`check_id`) nothing is booked:
     each accepted card counts one copy for the check instead (`ticked`). Returns the message for
     the scan page.
     """
     frame = decode_image(data)
     if frame is None:
         return {"type": "error", "detail": "recognition.unreadable"}
+    scan.decided_slots = []
     try:
         return _scan_recognised(user_id, location_id, deck_id, frame, embedder, scan, booking, names, check_id)
     except (CollectionRejected, DeckRejected, CheckRejected) as rejected:
-        return {"type": "error", "detail": str(rejected)}
+        return {"type": "error", "detail": str(rejected), "decided": list(scan.decided_slots)}
     except OperationalError:
-        return {"type": "error", "detail": "collection.conflict"}
+        return {"type": "error", "detail": "collection.conflict", "decided": list(scan.decided_slots)}
 
 
 def _scan_recognised(user_id: int, location_id: int | None, deck_id: int | None, frame, embedder,
@@ -368,7 +385,8 @@ async def scan(websocket: WebSocket) -> None:
             if setup:
                 await websocket.send_json(await run_in_threadpool(setup_frame, data))
             else:
-                await websocket.send_json(await run_in_threadpool(scan_frame, user_id, location_id, deck_id, data,
-                                                                  embedder, scan_state, booking, names, check_id))
+                answer = await run_in_threadpool(scan_frame, user_id, location_id, deck_id, data, embedder, scan_state,
+                                                 booking, names, check_id)
+                await websocket.send_json(observed(user_id, answer, scan_state))
     except WebSocketDisconnect:
         return

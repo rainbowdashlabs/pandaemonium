@@ -121,6 +121,14 @@ class SheetScanTest(unittest.TestCase):
         events = [[decision.event.value for decision in scan.observe("single", frame)[1]] for frame in frames]
         self.assertEqual([[], [], ["accepted"], [], [], [], ["accepted"]], events)
 
+    def test_a_released_slot_counts_the_same_card_again_without_an_empty_frame(self):
+        scan = SheetScan(min_margin=0.05)
+        events = [[decision.event.value for decision in scan.observe("feeder", [seen("a")])[1]] for _ in range(3)]
+        scan.release(0)
+        scan.release(5)
+        events += [[decision.event.value for decision in scan.observe("feeder", [seen("a")])[1]] for _ in range(3)]
+        self.assertEqual([[], [], ["accepted"], [], [], ["accepted"]], events)
+
     def test_an_uncertain_card_shows_as_review(self):
         scan = SheetScan(min_margin=0.05)
         for _ in range(4):

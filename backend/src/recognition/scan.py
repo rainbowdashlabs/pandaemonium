@@ -1,3 +1,4 @@
+import threading
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -237,6 +238,28 @@ class SheetScan:
         self._sheet: _Slots | None = None
         self._free = _Slots(1, min_margin, gone_frames=2)
         self._since_sheet = LOST_SHEET_FRAMES
+        self._released: set[int] = set()
+        self.decided_slots: list[int] = []
+        self._releasing = threading.Lock()
+
+    def release(self, slot: int) -> None:
+        """
+        Treats the card decided in a sheet's slot as gone, so the next card counts there even if it is
+        the same card: for a machine that swaps the card in the slot without the slot ever showing
+        empty. Safe from another thread than the one scanning: the release is applied at the start of
+        the next `observe`.
+        """
+        with self._releasing:
+            self._released.add(slot)
+
+    def _apply_releases(self) -> None:
+        with self._releasing:
+            released, self._released = self._released, set()
+        for slot in released:
+            if self._sheet is not None and slot < len(self._sheet.trackers):
+                self._sheet.trackers[slot].release()
+                self._sheet.decided[slot] = None
+                self._sheet.last[slot], self._sheet.prints[slot] = None, None
 
     @property
     def sheet_recent(self) -> bool:
@@ -271,7 +294,14 @@ class SheetScan:
         a slot answered by `settled` or skipped as moving), `current` every occupied slot's
         fingerprint in this frame, for `moving` in the next, and `moving` the fingerprint of each
         slot in motion (None for the others). No recognitions mark a frame whose sheet is out of sight.
+        `decided_slots` keeps the slots this frame decided, for a caller whose booking of them failed.
         """
+        views, decisions = self._observe(template, recognitions, prints, current, moving)
+        self.decided_slots = [decision.slot for decision in decisions]
+        return views, decisions
+
+    def _observe(self, template, recognitions, prints, current, moving):
+        self._apply_releases()
         prints = prints if prints is not None else [None] * len(recognitions)
         moving = moving if moving is not None else [None] * len(recognitions)
         if template is None:

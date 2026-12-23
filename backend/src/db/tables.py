@@ -5,4 +5,5 @@ import db.collection
 import db.deck_checks
 import db.decks
 import db.pairings
+import db.sorters
 import db.users

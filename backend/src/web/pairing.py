@@ -23,8 +23,8 @@ from services.decks import DeckRejected, own_deck
 from services.sessions import resolve_session_hash, session_hash
 from web.auth import COOKIE, CurrentUser
 from web.recognition import MAX_IMAGE_BYTES, name_check
-from web.scan import (POLICY_VIOLATION, TOO_BIG, Booking, apply_settings, query_id, scan_frame, signed_in_user_id,
-                      trusted_origin)
+from web.scan import (POLICY_VIOLATION, TOO_BIG, Booking, apply_settings, observed, query_id, scan_frame,
+                      signed_in_user_id, trusted_origin)
 from web.settings import settings
 
 router = APIRouter(tags=["scan"])
@@ -523,6 +523,7 @@ async def phone_scan(websocket: WebSocket) -> None:
                 return
             answer = await run_in_threadpool(scan_frame, pairing.user_id, pairing.location_id, pairing.deck_id, data,
                                              embedder, scan_state, pairing.booking, names, pairing.check_id)
+            observed(pairing.user_id, answer, scan_state)
             await websocket.send_json(for_phone(answer))
             pairing.publish(answer)
     except (WebSocketDisconnect, RuntimeError):
