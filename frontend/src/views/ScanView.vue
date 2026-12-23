@@ -21,6 +21,11 @@ import {usePhonePairing} from '../composables/phonePairing'
 import {phonePageUrl, targetMessage} from '../api/pairing'
 import {type DeckCheck, fetchCheck, finishCheck, tickCard, untickCard} from '../api/deckChecks'
 import {useRoute, useRouter} from 'vue-router'
+import {currentSession, fetchPlans, type SortPlan} from '../api/sorter'
+import {codeText} from '../components/sorter/codes'
+import {pickedPlace} from '../components/sorter/sorted'
+import SortPanel from '../components/sorter/SortPanel.vue'
+import {useSorterWatch} from '../composables/sorterWatch'
 import {i18n, t} from '../i18n'
 import {errorMessage} from '../i18n/errors'
 
@@ -116,6 +121,10 @@ const mode = ref<'scan' | 'setup'>('scan')
 const setup = ref<SetupMessage | null>(null)
 
 let audio: AudioContext | null = null
+
+const sorter = useSorterWatch(code => toast.add({title: codeText(code), color: 'warning'}))
+const plans = ref<SortPlan[]>([])
+const sorting = computed(() => sorter.session.value !== null && ['starting', 'running', 'paused'].includes(sorter.session.value.state))
 
 const addedCount = computed(() => added.value.filter(entry => !entry.undone).length)
 
@@ -339,9 +348,34 @@ async function choose(review: Review, card: ScanCard) {
         return
     }
     const printingId = keepPrinting.value || card.basic_land ? card.printing_id : null
-    if (await book(card, printingId, review.locationId, review.deckId, review.captureId)) {
+    const place = review.deckId === null
+        ? await pickedPlace(sorter.session.value?.plan_id, card.oracle_id, printingId, foil.value, review.locationId,
+            failure => toast.add({title: errorMessage(failure), color: 'warning'}))
+        : {locationId: review.locationId, placement: null}
+    if (await book(card, printingId, place.locationId, review.deckId, review.captureId)) {
+        if (place.placement) {
+            const label = place.placement.label ? ` (${place.placement.label})` : ''
+            toast.add({title: t('sorter.belongsIn', {bin: place.placement.bin + 1, label}), color: 'info'})
+        }
         reviews.value = reviews.value.filter(other => other.id !== review.id)
     }
+}
+
+/** Loads the bin plans for the sort panel, again before each start, as they may have changed on their page. */
+async function loadPlans() {
+    try {
+        plans.value = await fetchPlans()
+    } catch {
+        return
+    }
+}
+
+/** Lowers the shown quantity of the entry the sort panel took a sorted card's copy out of; its last copy gone, it shows as undone. */
+function sortedUndone(entryId: number | null) {
+    const entry = added.value.find(other => other.entryId === entryId && other.deckId === null && !other.undone)
+    if (!entry) return
+    entry.quantity -= 1
+    if (entry.quantity <= 0) entry.undone = true
 }
 
 /** Drops a review the scan could not decide, keeping its capture labelled as none of these. */
@@ -466,6 +500,10 @@ async function endCheck() {
 
 onMounted(async () => {
     window.addEventListener('resize', measureWindow)
+    void loadPlans()
+    void currentSession().then(running => {
+        if (running && !sorter.session.value) sorter.show(running)
+    }).catch(() => undefined)
     try {
         await loadCheck()
         if (await phone.resume()) {
@@ -577,6 +615,9 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-else class="flex flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+        <SortPanel v-if="sorter.online.value.length || sorter.session.value" :sorters="sorter.sorters.value"
+                   :session="sorter.session.value" :plans="plans" :lost="sorter.lost.value" @show="sorter.show" @starting="loadPlans"
+                   @undone="sortedUndone"/>
         <section class="flex flex-col gap-2">
           <h2 class="eyebrow m-0">{{ t('scan.findTitle') }}</h2>
           <CardFinder :choose-printing="keepPrinting" @pick="(card, printingId) => book(card, printingId, location, deck)"/>
@@ -643,7 +684,7 @@ onBeforeUnmount(() => {
                        :variant="entry.foil ? 'soft' : 'ghost'" icon="i-lucide-sparkles"
                        :aria-label="entry.foil ? t('scan.markPlain') : t('scan.markFoil')"
                        :title="entry.foil ? t('scan.markPlain') : t('scan.markFoil')" @click="toggleFoil(entry)"/>
-              <UButton v-if="!entry.undone" size="sm" color="neutral" variant="ghost" icon="i-lucide-undo-2"
+              <UButton v-if="!entry.undone && !sorting" size="sm" color="neutral" variant="ghost" icon="i-lucide-undo-2"
                        :aria-label="t('scan.undo')" @click="undo(entry)"/>
             </li>
           </ul>

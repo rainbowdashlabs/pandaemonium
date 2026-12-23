@@ -273,6 +273,16 @@ def add_to_collection(new: NewEntry, user: CurrentUser, session: DatabaseSession
     return _entry_view(entry, card, location, printing)
 
 
+def _changed_view(session, entry: CollectionEntry | None) -> EntryView | None:
+    """The view of an entry after a change, or nothing once it is gone."""
+    if entry is None:
+        return None
+    session.flush()
+    return _entry_view(entry, session.get(Card, entry.oracle_id),
+                       session.get(Location, entry.location_id) if entry.location_id else None,
+                       session.get(Printing, entry.printing_id) if entry.printing_id else None)
+
+
 @router.patch("/collection/{entry_id}")
 def change_collection_entry(entry_id: int, change: EntryChange, user: CurrentUser,
                             session: DatabaseSession) -> EntryView | None:
@@ -283,12 +293,7 @@ def change_collection_entry(entry_id: int, change: EntryChange, user: CurrentUse
                               move="location_id" in change.model_fields_set)
     except CollectionRejected as rejected:
         raise _rejected(rejected)
-    if result is None:
-        return None
-    session.flush()
-    return _entry_view(result, session.get(Card, result.oracle_id),
-                       session.get(Location, result.location_id) if result.location_id else None,
-                       session.get(Printing, result.printing_id) if result.printing_id else None)
+    return _changed_view(session, result)
 
 
 @router.post("/collection/{entry_id}/finish")
@@ -298,10 +303,22 @@ def refinish_collection_copy(entry_id: int, finish: Finish, user: CurrentUser, s
         result = refinish_copy(session, own_entry(session, user.id, entry_id), finish.foil)
     except CollectionRejected as rejected:
         raise _rejected(rejected)
-    session.flush()
-    return _entry_view(result, session.get(Card, result.oracle_id),
-                       session.get(Location, result.location_id) if result.location_id else None,
-                       session.get(Printing, result.printing_id) if result.printing_id else None)
+    return _changed_view(session, result)
+
+
+@router.post("/collection/{entry_id}/take-one")
+def take_one_copy(entry_id: int, user: CurrentUser, session: DatabaseSession) -> EntryView | None:
+    """
+    Takes one copy out of an entry, whatever its quantity is now, and returns the entry, or nothing
+    once its last copy is gone: for undoing a sorted card, whose entry may have changed since it was
+    booked.
+    """
+    try:
+        entry = own_entry(session, user.id, entry_id)
+        result = change_entry(session, entry, entry.quantity - 1, None, move=False)
+    except CollectionRejected as rejected:
+        raise _rejected(rejected)
+    return _changed_view(session, result)
 
 
 @router.post("/collection/merge-printings")

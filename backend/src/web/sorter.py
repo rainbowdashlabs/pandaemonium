@@ -318,16 +318,22 @@ def _drain(session: SortSession) -> None:
         session.observations.get_nowait()
 
 
+def _phase(session: SortSession, phase: str) -> None:
+    """Moves the session to its next phase; watching pages see it."""
+    session.phase = phase
+    SORTERS.publish(session.user_id, session.view())
+
+
 async def _feed(session: SortSession) -> None:
     """
     One feed stroke. The frames from before it are dropped once it is done; if no decision came
     during the settling time, the old card's decision still holds the slot, so it is released.
     """
-    session.phase = "feeding"
+    _phase(session, "feeding")
     await session.link.command("feed")
     _drain(session)
     session.decided_since_feed = False
-    session.phase = "waiting"
+    _phase(session, "waiting")
     await asyncio.sleep(SETTLE_SECONDS)
     if not session.decided_since_feed and session.scan is not None:
         session.scan.release(FIELD_SLOT)
@@ -365,7 +371,7 @@ async def _route(session: SortSession, row: int, column: int) -> None:
     Moves the sled to the bin; a sorter that lost its homing meanwhile (its drivers switched off
     during a long pause) is homed first.
     """
-    session.phase = "routing"
+    _phase(session, "routing")
     try:
         await session.link.command("route", row=row, column=column)
     except DeviceError as failed:
@@ -513,7 +519,8 @@ async def _run(session: SortSession) -> None:
             await _feed(session)
             placed, failed = await run_in_threadpool(_apply, session.user_id, placement, result)
             session.counts[placement.bin] += 1
-            session.history = [*session.history, {"bin": placement.bin, "review": result.review, "card": result.card,
+            session.history = [*session.history, {"seq": sum(session.counts), "bin": placement.bin, "review": result.review,
+                                                  "card": result.card, "deck_id": result.deck_id,
                                                   "foil": None if result.review else result.foil,
                                                   "foil_source": (session.foil or {}).get("source"),
                                                   "problem": result.problem or unread or failed, **placed}][-HISTORY:]

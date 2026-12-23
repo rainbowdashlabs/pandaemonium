@@ -56,6 +56,13 @@ class CollectionTest(DatabaseTestCase):
         page = self.alice.get("/api/collection").json()
         self.assertEqual((3, 7), (page["total_entries"], page["total_cards"]))
 
+    def test_taking_one_copy_lowers_the_entry_as_it_is_now_and_removes_its_last(self):
+        entry = self.add(self.alice, SOL_RING, quantity=2)
+        self.assertEqual(404, self.bob.post(f"/api/collection/{entry['id']}/take-one").status_code)
+        self.assertEqual(1, self.alice.post(f"/api/collection/{entry['id']}/take-one").json()["quantity"])
+        self.assertIsNone(self.alice.post(f"/api/collection/{entry['id']}/take-one").json())
+        self.assertEqual(0, self.alice.get("/api/collection").json()["total_entries"])
+
     def test_collections_and_locations_are_private(self):
         box = self.location(self.alice, "Box 1")
         entry = self.add(self.alice, SOL_RING, location_id=box)

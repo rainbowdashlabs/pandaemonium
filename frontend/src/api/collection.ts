@@ -76,6 +76,8 @@ export const changeEntry = (id: number, change: { quantity?: number, location_id
 
 /** Turns one copy of the entry into foil or not; the entry holding that copy afterwards. */
 export const refinishCopy = (id: number, foil: boolean) => request<Entry>('POST', `/collection/${id}/finish`, {foil})
+/** Takes one copy out of an entry as it is now; null once its last copy is gone. */
+export const takeOneCopy = (id: number) => request<Entry | null>('POST', `/collection/${id}/take-one`)
 
 export const removeEntry = (id: number) => request<void>('DELETE', `/collection/${id}`)
 

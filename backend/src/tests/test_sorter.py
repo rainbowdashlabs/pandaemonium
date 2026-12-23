@@ -299,6 +299,7 @@ class SorterSessionTest(SorterCase):
             counts = self.running()["counts"]
             self.assertEqual((1, 1), (counts[REVIEW_BIN], counts[REST_BIN]))
             self.assertEqual("Llanowar Elves", self.running()["last"]["card"]["name"])
+            self.assertEqual((2, None), (self.running()["last"]["seq"], self.running()["last"]["deck_id"]))
             for _ in range(4):
                 self.observe(frame("empty"), scan)
             self.answer(device, "feed", reply="fed")

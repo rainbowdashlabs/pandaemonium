@@ -45,6 +45,7 @@ async function logout() {
         <RouterLink to="/scannen" class="nav-link" :class="{'router-link-exact-active': route.name === 'Templates'}">{{ t('nav.scan') }}</RouterLink>
         <RouterLink to="/decks" class="nav-link" :class="{'router-link-exact-active': route.name === 'Deck'}">{{ t('nav.decks') }}</RouterLink>
         <RouterLink to="/karten" class="nav-link">{{ t('nav.cards') }}</RouterLink>
+        <RouterLink to="/sortierer" class="nav-link" :class="{'router-link-exact-active': route.name === 'SortPlans'}">{{ t('nav.sorter') }}</RouterLink>
       </template>
       <template v-if="session.user.value" #account>
         <UDropdownMenu :items="accountItems">
