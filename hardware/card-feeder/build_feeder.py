@@ -1572,12 +1572,13 @@ def write_3mf(path: Path, parts: list[tuple[str, bpy.types.Mesh, str]]) -> None:
 
 
 def export_parts(folder: Path, turns: dict[str, tuple[float, float, float]] | None = None,
-                 not_printed: tuple[str, ...] = NOT_PRINTED) -> list[Path]:
+                 not_printed: tuple[str, ...] = NOT_PRINTED, duplicates: tuple[str, ...] = PRINT_DUPLICATES) -> list[Path]:
     """
     Writes every printed part in its printing position: the multi-colour base and hood as 3MF,
     everything else as binary STL (one file for each kind of part; the README lists how many).
-    `turns` adds printing positions to PRINT_TURNS, and parts whose names start with an entry of
-    `not_printed` (bought parts shown in the scene) are left out.
+    `turns` adds printing positions to PRINT_TURNS; parts whose names start with an entry of
+    `not_printed` (bought parts shown in the scene) and the further copies named in `duplicates`
+    are left out.
     """
     turns = {**PRINT_TURNS, **(turns or {})}
     folder.mkdir(parents=True, exist_ok=True)
@@ -1593,7 +1594,7 @@ def export_parts(folder: Path, turns: dict[str, tuple[float, float, float]] | No
         for data in meshes:
             bpy.data.meshes.remove(data)
     for part in bpy.data.objects:
-        if (part.type != "MESH" or part.name in grouped or part.name in PRINT_DUPLICATES
+        if (part.type != "MESH" or part.name in grouped or part.name in duplicates
                 or part.name.startswith(("_", *not_printed))):
             continue
         lying = part.name.startswith("hub")

@@ -90,7 +90,7 @@ SERVO = {
 PIN = {"diameter": 3.0, "bore": 2.5, "depth": 8.0}
 PIVOT_POST_X = (TILT_X[1] + 0.5, 214.0)
 SPINE_Y = (118.0, 130.0)
-SPINE_Z = (-26.0, -20.0)
+SPINE_Z = (-24.0, -20.0)
 BRACKET_FOOT_Y = (104.0, 144.0)
 BRACKET_PLATE = 4.0
 BRACKET_SCREW = 5.5
@@ -107,7 +107,14 @@ BIN_FLOOR = 1.2
 BIN_SIDE_INSET = 1.5
 BIN_TOP = RAIL_Z[0] - 4.0
 BIN_GRIP_WIDTH = 30.0
-SLED_LIP = 2.0
+SLED_POCKET = 2.0
+SLED_POCKET_CLEARANCE = 0.3
+CLAMP_SIDE = 6.0
+CLAMP_SCREW_OFFSET = 11.5
+CLAMP_END_WALL = 2.0
+BELT_GROOVE = {"width": 6.4, "depth": 1.1}
+BELT_STRIP = 3.5
+COUNTERSINK = {"diameter": 6.3, "depth": 1.7}
 SLED_MARGIN = 1.0
 SLED_X_LENGTH = BIN_COLUMNS * BIN_PITCH + 2 * SLED_MARGIN
 
@@ -115,9 +122,9 @@ ROD_DIAMETER = 8.0
 ROD_Y = (30.0, 218.0)
 LINEAR_BEARING = {"diameter": 15.0, "length": 24.0}
 BEARING_WALL = 2.5
-SLED_PLATE = 3.0
+SLED_PLATE = 5.0
 ROD_ABOVE_FOOT = 11.0
-BELT_THICKNESS = 1.6
+BELT_THICKNESS = 1.4
 PULLEY = {"diameter": 12.7, "width": 10.0, "flange": 16.0}
 BELT_Y = (121.0, 127.0)
 IDLER_X = FRAME_X[0] + 10.0
@@ -150,11 +157,32 @@ def full_stack_top() -> float:
     return edge_z - math.sqrt(reach**2 - (edge_y - bin_far_wall()) ** 2)
 
 
-SLED_TOP = full_stack_top() - BIN_FILL - BIN_FLOOR
+BIN_BOTTOM = full_stack_top() - BIN_FILL - BIN_FLOOR
+SLED_TOP = BIN_BOTTOM + SLED_POCKET
 ROD_Z = SLED_TOP - SLED_PLATE - LINEAR_BEARING["diameter"] / 2 - BEARING_WALL
-FOOT_Z = (ROD_Z - ROD_ABOVE_FOOT - PROFILE, ROD_Z - ROD_ABOVE_FOOT)
+POST_LENGTH = math.ceil(RAIL_Z[1] - (ROD_Z - ROD_ABOVE_FOOT))
+FOOT_Z = (RAIL_Z[1] - POST_LENGTH - PROFILE, RAIL_Z[1] - POST_LENGTH)
 LIFT = -FOOT_Z[0]
 SLED_MOTOR_X = FRAME_X[1] + 1.0 + 42.3 / 2
+
+BRACKET = {"leg": 20.0, "width": 18.0, "thickness": 5.0, "hole": 5.5, "gusset": 3.0}
+JOINT_PLATE = {"thickness": 4.0, "hole": 5.5}
+BOX_Y = (14.0, 100.0)
+BOX_DEPTH = 45.0
+BOX_HEIGHT = 130.0
+BOX_WALL = 2.4
+BOX_LID = 2.4
+BOARD = {"width": 70.0, "height": 100.0, "standoff": 6.0, "hole": 2.1, "inset": 3.5, "lift": 20.0}
+ESP32 = {"width": 26.0, "length": 69.0, "usb_inset": 2.0}
+BOX_OPENINGS = {"dc_jack": 8.0, "usb": (13.0, 10.0), "cable_notch": (16.0, 12.0)}
+CLIP = {"length": 10.0, "neck": 4.0, "lip": 1.9, "barb": 7.4, "barb_height": 1.9, "slit": 1.2, "cable": 6.0, "wall": 1.6}
+CLIP_PLACES = (
+    *(((x, FRAME_Y[0], (RAIL_Z[0] + RAIL_Z[1]) / 2), "-y", "+x") for x in (40.0, 130.0, 230.0, 330.0)),
+    *(((BEAMS_X[1][1], y, (BEAM_Z[0] + BEAM_Z[1]) / 2), "+x", "+y") for y in (50.0, 130.0, 210.0)),
+    *(((x, FRAME_Y[1], (RAIL_Z[0] + RAIL_Z[1]) / 2), "+y", "+x") for x in (60.0, 130.0, 200.0)),
+    *(((FRAME_X[1] - PROFILE / 2, FRAME_Y[0], z), "-y", "+z") for z in (-50.0, -65.0)),
+    *(((FRAME_X[0] + PROFILE / 2, FRAME_Y[0], z), "-y", "+z") for z in (-150.0, -105.0, -60.0)),
+)
 
 GLOSS_LED = {"diameter": 5.0, "hole": 6.0, "stop": 5.2, "stop_length": 1.0, "boss": 9.0, "length": 10.0}
 
@@ -177,8 +205,35 @@ NOT_PRINTED = (
     "idler_sled",
     "belt_",
     "switch_",
+    "pcb_",
 )
-PRINT_TURNS = {"cradle_left": (0.0, -90.0, 0.0), "cradle_right": (90.0, 0.0, 0.0), "motor_mount": (180.0, 0.0, 0.0)}
+PRINT_TURNS = {
+    "cradle_left": (0.0, -90.0, 0.0),
+    "cradle_right": (90.0, 0.0, 0.0),
+    "motor_mount": (180.0, 0.0, 0.0),
+    "tilt_board": (180.0, 0.0, 0.0),
+    "sled_belt_clamp": (180.0, 0.0, 0.0),
+    "sled_belt_strip": (0.0, 0.0, 0.0),
+    "sled_clamp_0": (180.0, 0.0, 0.0),
+    "electronics_box": (0.0, -90.0, 0.0),
+    "electronics_box_lid": (0.0, 90.0, 0.0),
+    "corner_bracket_0": (90.0, 0.0, 0.0),
+    "rail_plate_0": (90.0, 0.0, 0.0),
+    "joint_plate_0": (0.0, 90.0, 0.0),
+    "cable_clip_0": (0.0, 90.0, 0.0),
+}
+PRINT_DUPLICATES = (
+    *(f"corner_bracket_{index}" for index in range(1, 4)),
+    *(f"rail_plate_{index}" for index in range(1, 4)),
+    *(f"joint_plate_{index}" for index in range(1, 4)),
+    *(f"cable_clip_{index}" for index in range(1, len(CLIP_PLACES))),
+    *(f"bin_{index}" for index in range(1, 6)),
+    "sled_clamp_1",
+    "sled_clamp_2",
+    "sled_clamp_3",
+    "rod_holder_1",
+    "rod_holder_2",
+)
 feeder.FILAMENTS.update(BOUGHT_MATERIALS)
 
 
@@ -604,70 +659,113 @@ def bin_x(column: int, sled: tuple[float, float]) -> tuple[float, float]:
 
 def build_sled() -> list[bpy.types.Object]:
     """
-    The bin sled, built at column 1 under the board: a plate on four linear-bearing clamps that
-    run on the two rods, with a low lip along its back and front edge and ribs between the columns,
-    over which the bins are lifted a little to pull them out as drawers; in the middle underneath
-    a clamp around the belt's upper run, whose two ends are pressed into its slot; and the six
-    bins, open on top, each with a grip slot down to the floor in its outer wall. A bin holds BIN_FILL of cards: up to
-    `full_stack_top`, above which a card would no longer fall clear of the tipped board.
+    The bin sled, built at column 1 under the board: a plate with a pocket SLED_POCKET deep for each
+    bin, out of which a bin is lifted a little to pull it out as a drawer; under it four clamps, each
+    around a linear bearing between two end walls on one of the two rods, and in the middle a clamp
+    with a groove open downward, a little shallower than the belt, in which a strip below presses the
+    belt's two ends against the clamp, all held by countersunk screws from the pockets; and the six bins,
+    open on top, each with a grip slot down to the floor in its outer wall. A bin holds BIN_FILL of
+    cards: up to `full_stack_top`, above which a card would no longer fall clear of the tipped board.
+    The plate prints flat as built, the clamps separately.
     """
     sled = sled_x(1)
     plate_z = (SLED_TOP - SLED_PLATE, SLED_TOP)
     plate_y = (BIN_ROWS_Y[0][0], BIN_ROWS_Y[1][1])
     plate = feeder.mesh_object("sled", feeder.box(sled, plate_y, plate_z))
-    for side, y in (("back", (plate_y[0], plate_y[0] + 1.5)), ("front", (plate_y[1] - 1.5, plate_y[1]))):
-        feeder.join(plate, feeder.mesh_object(f"_lip_{side}", feeder.box(sled, y, (plate_z[1] - 0.1, plate_z[1] + SLED_LIP))))
-    for column in range(1, BIN_COLUMNS):
-        rib = sled[0] + SLED_MARGIN + column * BIN_PITCH
-        feeder.join(
-            plate,
-            feeder.mesh_object(
-                f"_rib_{column}", feeder.box((rib - 0.4, rib + 0.4), plate_y, (plate_z[1] - 0.1, plate_z[1] + 1.0))
-            ),
-        )
-    radius = LINEAR_BEARING["diameter"] / 2
-    for rod_index, rod_y in enumerate(ROD_Y):
-        for end, x in (("left", sled[0] + 4.0), ("right", sled[1] - 4.0 - LINEAR_BEARING["length"])):
-            span = (x, x + LINEAR_BEARING["length"])
-            clamp = feeder.box(
-                span, (rod_y - radius - BEARING_WALL, rod_y + radius + BEARING_WALL), (ROD_Z - 2.0, plate_z[0] + 0.1)
-            )
-            feeder.join(plate, feeder.mesh_object(f"_clamp_{rod_index}_{end}", clamp))
-            feeder.cut(
-                plate,
-                feeder.cutter(f"bearing_{rod_index}_{end}", x_cylinder(radius + 0.1, (span[0] - 1, span[1] + 1), (rod_y, ROD_Z))),
-            )
-            feeder.cut(
-                plate,
-                feeder.cutter(
-                    f"bearing_slot_{rod_index}_{end}",
-                    feeder.box((span[0] - 1, span[1] + 1), (rod_y - radius + 1.5, rod_y + radius - 1.5), (ROD_Z - 3.0, ROD_Z)),
-                ),
-            )
-    middle = (sled[0] + sled[1]) / 2
-    upper_run = belt_runs()[1]
-    feeder.join(
-        plate,
-        feeder.mesh_object(
-            "_belt_clamp",
-            feeder.box((middle - 15, middle + 15), (BELT_Y[0] - 4, BELT_Y[1] + 4), (upper_run - 3.0, plate_z[0] + 0.1)),
-        ),
-    )
-    feeder.cut(
-        plate,
-        feeder.cutter(
-            "belt_slot",
-            feeder.box((middle - 16, middle + 16), (BELT_Y[0] - 0.3, BELT_Y[1] + 0.3), (upper_run - 1.5, upper_run + 1.5)),
-        ),
-    )
-    weld(plate)
-    parts = [plate]
     for row, row_y in enumerate(BIN_ROWS_Y):
         for column in range(BIN_COLUMNS):
-            x = bin_x(column, sled)
-            y = (row_y[0] + BIN_GAP / 2 + BIN_SIDE_INSET, row_y[1] - BIN_GAP / 2 - BIN_SIDE_INSET)
-            parts.append(build_bin(f"bin_{row}_{column}", x, y, "back" if row == 0 else "front"))
+            x, y = bin_footprint(row_y, column, sled)
+            pocket = (
+                (x[0] - SLED_POCKET_CLEARANCE, x[1] + SLED_POCKET_CLEARANCE),
+                (y[0] - SLED_POCKET_CLEARANCE, y[1] + SLED_POCKET_CLEARANCE),
+            )
+            feeder.cut(plate, feeder.cutter(f"pocket_{row}_{column}", feeder.box(*pocket, (BIN_BOTTOM, SLED_TOP + 1.0))))
+    radius = LINEAR_BEARING["diameter"] / 2
+    half = radius + BEARING_WALL + CLAMP_SIDE
+    parts = []
+    for rod_y in ROD_Y:
+        for x in (sled[0] + 4.0 + CLAMP_END_WALL, sled[1] - 4.0 - CLAMP_END_WALL - LINEAR_BEARING["length"]):
+            span = (x, x + LINEAR_BEARING["length"])
+            outer = (span[0] - CLAMP_END_WALL, span[1] + CLAMP_END_WALL)
+            bottom = ROD_Z - 2.0
+            clamp = feeder.mesh_object(
+                f"sled_clamp_{len(parts)}", feeder.box(outer, (rod_y - half, rod_y + half), (bottom, plate_z[0]))
+            )
+            feeder.cut(clamp, feeder.cutter("bearing", x_cylinder(radius + 0.1, span, (rod_y, ROD_Z))))
+            feeder.cut(
+                clamp, feeder.cutter("rod_pass", x_cylinder(ROD_DIAMETER / 2 + 1.0, (outer[0] - 1, outer[1] + 1), (rod_y, ROD_Z)))
+            )
+            slot = (rod_y - radius + 1.5, rod_y + radius - 1.5)
+            feeder.cut(
+                clamp, feeder.cutter("bearing_slot", feeder.box((outer[0] - 1, outer[1] + 1), slot, (bottom - 1.0, ROD_Z)))
+            )
+            middle_x = (span[0] + span[1]) / 2
+            for side in (-1, 1):
+                screw_from_above(plate, [clamp], middle_x, rod_y + side * CLAMP_SCREW_OFFSET, bottom)
+            parts.append(clamp)
+    middle = (sled[0] + sled[1]) / 2
+    belt_bottom = belt_runs()[1] - BELT_THICKNESS / 2
+    belt_y = (BELT_Y[0] + BELT_Y[1]) / 2
+    clamp_x, clamp_y = (middle - 18, middle + 18), (belt_y - 11.0, belt_y + 11.0)
+    belt_clamp = feeder.mesh_object("sled_belt_clamp", feeder.box(clamp_x, clamp_y, (belt_bottom, plate_z[0])))
+    groove = (belt_y - BELT_GROOVE["width"] / 2, belt_y + BELT_GROOVE["width"] / 2)
+    feeder.cut(
+        belt_clamp,
+        feeder.cutter(
+            "belt_groove",
+            feeder.box((clamp_x[0] - 1, clamp_x[1] + 1), groove, (belt_bottom - 1.0, belt_bottom + BELT_GROOVE["depth"])),
+        ),
+    )
+    strip = feeder.mesh_object("sled_belt_strip", feeder.box(clamp_x, clamp_y, (belt_bottom - BELT_STRIP, belt_bottom)))
+    for side in (-1, 1):
+        screw_from_above(plate, [belt_clamp, strip], middle, belt_y + side * 7.5, belt_bottom - BELT_STRIP)
+    parts += [belt_clamp, strip]
+    weld(plate)
+    parts.insert(0, plate)
+    for row, row_y in enumerate(BIN_ROWS_Y):
+        for column in range(BIN_COLUMNS):
+            x, y = bin_footprint(row_y, column, sled)
+            parts.append(build_bin(f"bin_{row * BIN_COLUMNS + column}", x, y, "back" if row == 0 else "front"))
     return parts
+
+
+def screw_from_above(plate: bpy.types.Object, stack: list[bpy.types.Object], x: float, y: float, bottom: float) -> None:
+    """
+    An M3 countersunk screw (DIN 7991) from above through the sled plate and the parts stacked
+    under it, down to `bottom`, with its head sunk flush into the pocket floor, so a bin stands flat
+    on it, and a nut in a hex pocket in the lowest part's underside.
+    """
+    clearance = feeder.ROD_CLEARANCE
+    feeder.cut(
+        plate, feeder.cutter("plate_screw", feeder.cylinder(x, y, (SLED_TOP - SLED_PLATE - 1.0, SLED_TOP + 1.0), clearance))
+    )
+    head = bmesh.new()
+    bmesh.ops.create_cone(
+        head, cap_ends=True, segments=32, radius1=clearance / 2, radius2=COUNTERSINK["diameter"] / 2, depth=COUNTERSINK["depth"]
+    )
+    bmesh.ops.translate(head, verts=list(head.verts), vec=(x, -y, BIN_BOTTOM - COUNTERSINK["depth"] / 2))
+    feeder.cut(plate, feeder.cutter("plate_countersink", head))
+    feeder.cut(
+        plate,
+        feeder.cutter("plate_head", feeder.cylinder(x, y, (BIN_BOTTOM - 0.05, SLED_TOP + 1.0), COUNTERSINK["diameter"] + 0.1)),
+    )
+    for part in stack:
+        feeder.cut(part, feeder.cutter("part_screw", feeder.cylinder(x, y, (bottom - 1.0, SLED_TOP), clearance)))
+    corners = [
+        (
+            x + feeder.NUT_POCKET / math.sqrt(3) * math.cos(math.radians(60 * k + 30)),
+            y + feeder.NUT_POCKET / math.sqrt(3) * math.sin(math.radians(60 * k + 30)),
+        )
+        for k in range(6)
+    ]
+    feeder.cut(stack[-1], feeder.cutter("part_nut", feeder.prism(corners, (bottom - 1.0, bottom + feeder.NUT_DEPTH))))
+
+
+def bin_footprint(
+    row_y: tuple[float, float], column: int, sled: tuple[float, float]
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """A bin's outside in x and sheet y, in the row `row_y`, on a sled at `sled`."""
+    return bin_x(column, sled), (row_y[0] + BIN_GAP / 2 + BIN_SIDE_INSET, row_y[1] - BIN_GAP / 2 - BIN_SIDE_INSET)
 
 
 def build_bin(name: str, x: tuple[float, float], y: tuple[float, float], side: str) -> bpy.types.Object:
@@ -677,7 +775,7 @@ def build_bin(name: str, x: tuple[float, float], y: tuple[float, float], side: s
     and the stack comes out without turning the bin over; the slot is narrower than a card, so
     none slips through it.
     """
-    bottom = SLED_TOP
+    bottom = BIN_BOTTOM
     made = feeder.mesh_object(name, feeder.box(x, y, (bottom, BIN_TOP)))
     feeder.cut(
         made,
@@ -714,11 +812,13 @@ def build_sled_drive() -> list[bpy.types.Object]:
     its leftmost column position.
     """
     parts = []
+    plain = iter(range(3))
     for index, y in enumerate(ROD_Y):
         parts.append(bought(f"rod_sled_{index}", x_cylinder(ROD_DIAMETER / 2, (FRAME_X[0], FRAME_X[1]), (y, ROD_Z)), "steel"))
         for end, foot in (("left", (FRAME_X[0], FRAME_X[0] + PROFILE)), ("right", (FRAME_X[1] - PROFILE, FRAME_X[1]))):
             holder = feeder.mesh_object(
-                f"rod_holder_{index}_{end}", feeder.box(foot, (y - 8.0, y + 8.0), (FOOT_Z[1], ROD_Z + 7.0))
+                "rod_holder_switch" if (index, end) == (0, "left") else f"rod_holder_{next(plain)}",
+                feeder.box(foot, (y - 8.0, y + 8.0), (FOOT_Z[1], ROD_Z + 7.0)),
             )
             feeder.cut(
                 holder, feeder.cutter("rod_seat", x_cylinder(ROD_DIAMETER / 2 + 0.1, (foot[0] - 1, foot[1] + 1), (y, ROD_Z)))
@@ -815,9 +915,295 @@ def build_sled_drive() -> list[bpy.types.Object]:
     parts.append(bought("switch_home", feeder.box(switch_x, switch_y, (holder_top, holder_top + SWITCH["z"])), "black"))
     for hole, x in enumerate((switch_x[0] + 5.0, switch_x[0] + 14.5)):
         feeder.cut(
-            bpy.data.objects["rod_holder_0_left"],
+            bpy.data.objects["rod_holder_switch"],
             feeder.cutter(f"switch_screw_{hole}", feeder.cylinder(x, ROD_Y[0], (holder_top - 5.0, holder_top + 1.0), 1.8)),
         )
+    return parts
+
+
+def placed(name: str, mesh, matrix: mathutils.Matrix) -> bpy.types.Object:
+    """A printed part built in its own frame and moved into place by `matrix` (Blender coordinates)."""
+    made = feeder.mesh_object(name, mesh)
+    made.data.transform(matrix)
+    return made
+
+
+def bracket_mesh() -> bmesh.types.BMesh:
+    """
+    A corner bracket for two 2020 profiles in its own frame: a leg along +x lying on z 0 and a leg
+    up along +z standing on x 0, both BRACKET["width"] wide in y around 0, stiffened by a gusset
+    along each edge; each leg has an M5 hole on the middle line, PROFILE / 2 from the corner, so it
+    sits on the slot of a profile whose face starts at the corner.
+    """
+    leg, width, thick, rib = BRACKET["leg"], BRACKET["width"], BRACKET["thickness"], BRACKET["gusset"]
+    solid = feeder.mesh_object("_bracket_solid", feeder.box((0.0, leg), (-width / 2, width / 2), (0.0, thick)))
+    feeder.join(solid, feeder.mesh_object("_bracket_up", feeder.box((0.0, thick), (-width / 2, width / 2), (0.0, leg))))
+    gusset = [(thick - 0.1, thick - 0.1), (leg, thick - 0.1), (thick - 0.1, leg)]
+    for index, y in enumerate(((-width / 2, -width / 2 + rib), (width / 2 - rib, width / 2))):
+        feeder.join(solid, feeder.mesh_object(f"_bracket_gusset_{index}", feeder.extrude_xz(gusset, y)))
+    hole = PROFILE / 2
+    feeder.cut(solid, feeder.cutter("bracket_hole_flat", feeder.cylinder(hole, 0.0, (-1.0, thick + 1.0), BRACKET["hole"])))
+    feeder.cut(solid, feeder.cutter("bracket_hole_up", x_cylinder(BRACKET["hole"] / 2, (-1.0, thick + 1.0), (0.0, hole))))
+    mesh = bmesh.new()
+    mesh.from_mesh(solid.data)
+    data = solid.data
+    bpy.data.objects.remove(solid, do_unlink=True)
+    bpy.data.meshes.remove(data)
+    return mesh
+
+
+def frame_matrix(corner: tuple[float, float, float], along: str, up: int) -> mathutils.Matrix:
+    """
+    Moves a part's own frame to `corner` (sheet x, sheet y, z) with its local x pointing along
+    `along` (one of +x, -x, +y, -y in sheet axes) and its local z going up (`up` 1) or down (-1).
+    """
+    directions = {"+x": (1.0, 0.0), "-x": (-1.0, 0.0), "+y": (0.0, -1.0), "-y": (0.0, 1.0)}
+    dx, dy = directions[along]
+    x_axis = mathutils.Vector((dx, dy, 0.0))
+    z_axis = mathutils.Vector((0.0, 0.0, float(up)))
+    y_axis = z_axis.cross(x_axis)
+    rotation = mathutils.Matrix((x_axis, y_axis, z_axis)).transposed().to_4x4()
+    return mathutils.Matrix.Translation((corner[0], -corner[1], corner[2])) @ rotation
+
+
+def face_matrix(point: tuple[float, float, float], normal: str, slot: str) -> mathutils.Matrix:
+    """
+    Moves a part's own frame onto a profile face: its origin to `point` (sheet x, sheet y, z), its
+    local z out of the face along `normal` and its local x along the face's slot, `slot` (both one
+    of +x, -x, +y, -y, +z, -z in sheet axes).
+    """
+    axes = {
+        "+x": (1.0, 0.0, 0.0),
+        "-x": (-1.0, 0.0, 0.0),
+        "+y": (0.0, -1.0, 0.0),
+        "-y": (0.0, 1.0, 0.0),
+        "+z": (0.0, 0.0, 1.0),
+        "-z": (0.0, 0.0, -1.0),
+    }
+    z_axis = mathutils.Vector(axes[normal])
+    x_axis = mathutils.Vector(axes[slot])
+    y_axis = z_axis.cross(x_axis)
+    rotation = mathutils.Matrix((x_axis, y_axis, z_axis)).transposed().to_4x4()
+    return mathutils.Matrix.Translation((point[0], -point[1], point[2])) @ rotation
+
+
+def flat_plate(
+    name: str,
+    x: tuple[float, float],
+    y: tuple[float, float],
+    z: tuple[float, float],
+    holes: list[tuple[float, float, float]],
+    axis: str,
+) -> bpy.types.Object:
+    """A flat joint plate with M5 holes at `holes` (sheet points), drilled along `axis` ("x" or "y")."""
+    plate = feeder.mesh_object(name, feeder.box(x, y, z))
+    for index, (hx, hy, hz) in enumerate(holes):
+        if axis == "x":
+            tool = x_cylinder(JOINT_PLATE["hole"] / 2, (x[0] - 1, x[1] + 1), (hy, hz))
+        else:
+            tool = feeder.extrude_xz(feeder.circle_outline((hx, hz), JOINT_PLATE["hole"] / 2, 32), (y[0] - 1, y[1] + 1))
+        feeder.cut(plate, feeder.cutter(f"plate_hole_{index}", tool))
+    return plate
+
+
+def build_frame_joints() -> list[bpy.types.Object]:
+    """
+    The printed joints of the frame, each held by M5 screws and T-nuts in the profiles' slots, all
+    on outer faces so nothing reaches into the bins' drawer paths: on each beam's outer side a
+    corner bracket down to the rail it stands on; on the outer face of each rail end a rail plate
+    across it and its post; on each post's outer end face a joint plate down over its foot.
+    """
+    back, front = (FRAME_Y[0], FRAME_Y[0] + PROFILE), (FRAME_Y[1] - PROFILE, FRAME_Y[1])
+    middle = {"back": (back[0] + back[1]) / 2, "front": (front[0] + front[1]) / 2}
+    corners = []
+    for side in ("back", "front"):
+        corners.append(((BEAMS_X[0][0], middle[side], RAIL_Z[1]), "-x", 1))
+        corners.append(((BEAMS_X[1][1], middle[side], RAIL_Z[1]), "+x", 1))
+    parts = [placed(f"corner_bracket_{index}", bracket_mesh(), frame_matrix(*corner)) for index, corner in enumerate(corners)]
+    rail_middle = (RAIL_Z[0] + RAIL_Z[1]) / 2
+    thick = JOINT_PLATE["thickness"]
+    for index, (end, side) in enumerate((("left", "back"), ("left", "front"), ("right", "back"), ("right", "front"))):
+        post = (FRAME_X[0], FRAME_X[0] + PROFILE) if end == "left" else (FRAME_X[1] - PROFILE, FRAME_X[1])
+        inward = 1 if end == "left" else -1
+        x = tuple(sorted((post[0] if end == "left" else post[1], (post[1] if end == "left" else post[0]) + inward * PROFILE)))
+        y = (back[0] - thick, back[0]) if side == "back" else (front[1], front[1] + thick)
+        holes = [((post[0] + post[1]) / 2, 0.0, rail_middle), ((post[0] + post[1]) / 2 + inward * PROFILE, 0.0, rail_middle)]
+        parts.append(flat_plate(f"rail_plate_{index}", x, y, RAIL_Z, holes, "y"))
+    for index, (x_face, side) in enumerate(
+        ((FRAME_X[0], "back"), (FRAME_X[0], "front"), (FRAME_X[1], "back"), (FRAME_X[1], "front"))
+    ):
+        outward = -1 if x_face == FRAME_X[0] else 1
+        x = tuple(sorted((x_face, x_face + outward * thick)))
+        y = back if side == "back" else front
+        holes = [(0.0, (y[0] + y[1]) / 2, FOOT_Z[0] + PROFILE / 2), (0.0, (y[0] + y[1]) / 2, FOOT_Z[1] + PROFILE / 2)]
+        parts.append(flat_plate(f"joint_plate_{index}", x, y, (FOOT_Z[0], FOOT_Z[0] + 2 * PROFILE), holes, "x"))
+    return parts
+
+
+def build_electronics_box() -> list[bpy.types.Object]:
+    """
+    The box for the electronics on the outer face of the right foot, behind the sled motor, standing
+    on the table and screwed with two M5 screws and T-nuts into the foot's slot. Inside, the
+    perfboard with the ESP32 and the three TMC2209 drivers stands upright on four standoffs from the
+    back wall; the ESP32 lies along its top edge with its USB-C socket at the top, under an opening
+    in the top wall. The wall towards the machine's back has the DC jack for 12 V below the board;
+    the top wall has notches open towards the lid, into which the cables are laid from the clips
+    before the lid goes on. The lid closes the open outer side with four M3 screws and has vent slots.
+    """
+    back_face = FRAME_X[1]
+    outer = back_face + BOX_DEPTH
+    z = (FOOT_Z[0], FOOT_Z[0] + BOX_HEIGHT)
+    box = feeder.mesh_object("electronics_box", feeder.box((back_face, outer), BOX_Y, z))
+    feeder.cut(
+        box,
+        feeder.cutter(
+            "box_inside",
+            feeder.box(
+                (back_face + BOX_WALL, outer + 1.0),
+                (BOX_Y[0] + BOX_WALL, BOX_Y[1] - BOX_WALL),
+                (z[0] + BOX_WALL, z[1] - BOX_WALL),
+            ),
+        ),
+    )
+    foot_middle = (FOOT_Z[0] + FOOT_Z[1]) / 2
+    for index, y in enumerate((BOX_Y[0] + 12.0, BOX_Y[1] - 12.0)):
+        feeder.cut(
+            box,
+            feeder.cutter(
+                f"box_foot_screw_{index}",
+                x_cylinder(CRADLE_SCREW / 2, (back_face - 1.0, back_face + BOX_WALL + 1.0), (y, foot_middle)),
+            ),
+        )
+    board_y = ((BOX_Y[0] + BOX_Y[1]) / 2 - BOARD["width"] / 2, (BOX_Y[0] + BOX_Y[1]) / 2 + BOARD["width"] / 2)
+    board_z = (z[0] + BOX_WALL + BOARD["lift"], z[0] + BOX_WALL + BOARD["lift"] + BOARD["height"])
+    standoff_x = (back_face + BOX_WALL - 0.1, back_face + BOX_WALL + BOARD["standoff"])
+    for index, (y, height) in enumerate(
+        (y, height)
+        for y in (board_y[0] + BOARD["inset"], board_y[1] - BOARD["inset"])
+        for height in (board_z[0] + BOARD["inset"], board_z[1] - BOARD["inset"])
+    ):
+        feeder.join(box, feeder.mesh_object(f"_standoff_{index}", x_cylinder(3.5, standoff_x, (y, height))))
+        feeder.cut(
+            box,
+            feeder.cutter(
+                f"standoff_hole_{index}", x_cylinder(BOARD["hole"] / 2, (standoff_x[0] + 1.0, standoff_x[1] + 1.0), (y, height))
+            ),
+        )
+    board_x = (standoff_x[1], standoff_x[1] + 1.6)
+    esp_y = (board_y[0] + 4.0, board_y[0] + 4.0 + ESP32["width"])
+    esp_z = (board_z[1] - ESP32["length"] + ESP32["usb_inset"], board_z[1] + ESP32["usb_inset"])
+    usb_y, usb_x = BOX_OPENINGS["usb"]
+    esp_middle = (esp_y[0] + esp_y[1]) / 2
+    usb_centre_x = board_x[1] + usb_x / 2
+    feeder.cut(
+        box,
+        feeder.cutter(
+            "usb",
+            feeder.box(
+                (usb_centre_x - usb_x / 2, usb_centre_x + usb_x / 2),
+                (esp_middle - usb_y / 2, esp_middle + usb_y / 2),
+                (z[1] - BOX_WALL - 1.0, z[1] + 1.0),
+            ),
+        ),
+    )
+    jack = (BOX_Y[0] - 1.0, BOX_Y[0] + BOX_WALL + 1.0)
+    feeder.cut(
+        box,
+        feeder.cutter(
+            "dc_jack",
+            feeder.extrude_xz(
+                feeder.circle_outline(((back_face + outer) / 2 + 5.0, z[0] + BOX_WALL + 10.0), BOX_OPENINGS["dc_jack"] / 2, 32),
+                jack,
+            ),
+        ),
+    )
+    notch_w, notch_d = BOX_OPENINGS["cable_notch"]
+    for index, y in enumerate((board_y[1] - 10.0, (BOX_Y[0] + BOX_Y[1]) / 2 + 8.0)):
+        feeder.cut(
+            box,
+            feeder.cutter(
+                f"cable_notch_{index}",
+                feeder.box(
+                    (outer - notch_d, outer + 1.0), (y - notch_w / 2, y + notch_w / 2), (z[1] - BOX_WALL - 1.0, z[1] + 1.0)
+                ),
+            ),
+        )
+    lid_corners = [(y, height) for y in (BOX_Y[0] + 5.0, BOX_Y[1] - 5.0) for height in (z[0] + 5.0, z[1] - 5.0)]
+    for index, (y, height) in enumerate(lid_corners):
+        feeder.join(
+            box,
+            feeder.mesh_object(
+                f"_lid_post_{index}",
+                feeder.box((back_face + BOX_WALL - 0.1, outer), (y - 4.0, y + 4.0), (height - 4.0, height + 4.0)),
+            ),
+        )
+        feeder.cut(box, feeder.cutter(f"lid_post_hole_{index}", x_cylinder(1.25, (outer - 10.0, outer + 1.0), (y, height))))
+    weld(box)
+    lid = feeder.mesh_object("electronics_box_lid", feeder.box((outer, outer + BOX_LID), BOX_Y, z))
+    for index, (y, height) in enumerate(lid_corners):
+        feeder.cut(lid, feeder.cutter(f"lid_hole_{index}", x_cylinder(1.7, (outer - 1.0, outer + BOX_LID + 1.0), (y, height))))
+    for index in range(8):
+        height = z[0] + 30.0 + index * 9.0
+        feeder.cut(
+            lid,
+            feeder.cutter(
+                f"vent_{index}",
+                feeder.box((outer - 1.0, outer + BOX_LID + 1.0), (BOX_Y[0] + 20.0, BOX_Y[1] - 20.0), (height, height + 3.0)),
+            ),
+        )
+    perfboard = bought("pcb_main", feeder.box(board_x, board_y, board_z), "black")
+    esp32 = bought("pcb_esp32", feeder.box((board_x[1], board_x[1] + 8.0), esp_y, esp_z), "steel")
+    return [box, lid, perfboard, esp32]
+
+
+def clip_outline() -> list[tuple[float, float]]:
+    """
+    A cable clip's cross-section in its own frame, as (local y, local z) with the profile's face at
+    z 0: a barb below the slot's lips, split by a slit so it springs in, a neck through the slot's
+    opening, and on the face a base for the ring.
+    """
+    neck, barb, lip, height, slit = CLIP["neck"] / 2, CLIP["barb"] / 2, CLIP["lip"], CLIP["barb_height"], CLIP["slit"] / 2
+    bottom = -lip - height
+    return [
+        (slit, bottom),
+        (neck + 0.5, bottom),
+        (barb, -lip - 0.4),
+        (barb, -lip),
+        (neck, -lip),
+        (neck, 0.5),
+        (-neck, 0.5),
+        (-neck, -lip),
+        (-barb, -lip),
+        (-barb, -lip - 0.4),
+        (-neck - 0.5, bottom),
+        (-slit, bottom),
+        (-slit, -0.8),
+        (slit, -0.8),
+    ]
+
+
+def build_cable_clips() -> list[bpy.types.Object]:
+    """
+    Clips that snap into the profiles' slots and lead the cables to the electronics box: along the
+    back rail's outer face, the right beam's outer face and the front rail's outer face, and down
+    the right back post to the box and the left back post from the home switch. Each holds a bundle
+    of CLIP["cable"] in an open ring.
+    """
+    parts = []
+    span = (-CLIP["length"] / 2, CLIP["length"] / 2)
+    ring = (0.0, CLIP["wall"] + CLIP["cable"] / 2 - 0.5)
+    for index, place in enumerate(CLIP_PLACES):
+        clip = feeder.mesh_object(f"cable_clip_{index}", feeder.extrude_yz([(-y, z) for y, z in clip_outline()], span))
+        feeder.join(clip, feeder.mesh_object("_clip_ring", x_cylinder(CLIP["cable"] / 2 + CLIP["wall"], span, ring)))
+        feeder.cut(clip, feeder.cutter("clip_bore", x_cylinder(CLIP["cable"] / 2, (span[0] - 1, span[1] + 1), ring)))
+        feeder.cut(
+            clip,
+            feeder.cutter(
+                "clip_opening", feeder.box((span[0] - 1, span[1] + 1), (-1.8, 1.8), (ring[1], ring[1] + CLIP["cable"]))
+            ),
+        )
+        clip.data.transform(face_matrix(*place))
+        parts.append(clip)
     return parts
 
 
@@ -836,6 +1222,7 @@ def build_unlifted() -> dict[str, list[bpy.types.Object]]:
     parts.update({"cradles": build_cradles(), "motor_mount": build_motor_mount(), "motors": build_motors()})
     parts["frame"] = build_frame()
     parts.update({"tilt": build_tilt_board() + build_tilt_bracket(), "sled": build_sled(), "sled_drive": build_sled_drive()})
+    parts.update({"joints": build_frame_joints(), "electronics": build_electronics_box(), "clips": build_cable_clips()})
     return parts
 
 
@@ -848,4 +1235,4 @@ def build() -> dict[str, list[bpy.types.Object]]:
 
 if __name__ == "__main__":
     build()
-    feeder.export_parts(HERE / "print", PRINT_TURNS, NOT_PRINTED)
+    feeder.export_parts(HERE / "print", PRINT_TURNS, NOT_PRINTED, (*feeder.PRINT_DUPLICATES, *PRINT_DUPLICATES))

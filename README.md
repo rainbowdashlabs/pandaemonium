@@ -230,6 +230,97 @@ Then build again. `insert_pins` stops the build if the dowels do not fit the pho
 - whether the pawls click reliably;
 - whether the next card stays in the shaft. The tuning figure for that is `FEED_SECTOR_TEETH`.
 
+### Card sorter
+
+`hardware/card-sorter/` holds an automatic version of the card feeder. It feeds a stack card by
+card, the scan page recognises each card, and a tilt board and a bin sled drop it into one of six
+bins. It uses the feeder's deck, shaft, gates, guides, wheels, hood and phone insert unchanged, on a
+frame of 2020 aluminium profiles:
+- a stepper motor on each wheel axle in place of the lever;
+- under the drop edge, a tilt board that a servo tips to the back or the front;
+- below it, a sled with two rows of three bins that a third stepper moves sideways.
+
+`blender -b -P hardware/card-sorter/build_sorter.py` builds the machine from the feeder's build
+script plus its own parts and writes the print files to `hardware/card-sorter/print/`.
+
+**Printing** (0.2 mm layers; every file is already in its printing position):
+
+| File | Filament | Count | Note |
+|---|---|---|---|
+| `base.3mf`, `hood.3mf`, `shaft.stl`, `back_plate_unsleeved.stl`, gates and guides, `insert_pixel7.stl` | as for the feeder | as for the feeder | the base has no drawer rails |
+| `hub_feed.stl`, `hub_field.stl` | PLA or PETG | 2 each | |
+| `cradle_left.stl`, `cradle_right.stl` | PETG | 1 each | the right one stands about 185 mm tall: use a brim; its lower corner hook is an 8 mm overhang |
+| `motor_mount.stl` | PETG | 1 | |
+| `tilt_board.stl`, `tilt_bracket.stl` | PETG | 1 each | |
+| `sled.stl` | PLA or PETG | 1 | 224 × 220 mm |
+| `sled_clamp.stl` | PETG | 4 | |
+| `sled_belt_clamp.stl`, `sled_belt_strip.stl` | PETG | 1 each | |
+| `bin.stl` | PLA | 6 | |
+| `rod_holder.stl` | PETG | 3 | |
+| `rod_holder_switch.stl` | PETG | 1 | |
+| `idler_holder_back.stl`, `idler_holder_front.stl` | PETG | 1 each | |
+| `sled_motor_mount.stl` | PETG | 1 | |
+| `corner_bracket.stl` | PETG | 4 | |
+| `rail_plate.stl`, `joint_plate.stl` | PETG | 4 each | |
+| `electronics_box.stl`, `electronics_box_lid.stl` | PLA or PETG | 1 each | |
+| `cable_clip.stl` | PETG | 15 | snaps into a profile's slot |
+
+**Bought parts:**
+- **Frame:** 2020 profiles (slot 6):
+  - 2 × 264 mm feet;
+  - 4 × 159 mm posts;
+  - 2 × 390 mm rails;
+  - 2 × 264 mm beams.
+- **Frame fasteners:** 40 × M5 × 10 screws with T-nuts for slot 6.
+- **Motors:** 3 × NEMA 17 (34–40 mm), 2 flexible couplers 5 → 3 mm, 1 MG90S servo with its horn and screws.
+- **Sled:**
+  - 2 × 8 mm rods, 430 mm long;
+  - 4 × LM8UU linear bearings;
+  - a GT2 belt 6 mm wide, about 950 mm, a 20-tooth GT2 pulley for 5 mm and a smooth GT2 idler for 3 mm on an M3 × 40 screw.
+- **Switch:** a microswitch with lever (20 × 6.5 × 10 mm) as the sled's home switch, with 2 × M2 × 10 screws.
+- **Light:** a 5 mm warm white LED as the gloss light.
+- **From the feeder's list:** the feed and field wheels' bearings, nuts, O-rings and dowels, and the LED strip.
+- **M3 threaded rod:** 150.5 mm for the feed axle, 167.5 mm for the field axle.
+- **M3 screws:**
+  - 3 × M3 × 10 with low heads (DIN 7984) for the motor mount on the base, with their nuts in the base;
+  - 4 × M3 × 10 with low heads for the hood's posts;
+  - 12 × M3 × 8 for the three motors;
+  - countersunk (DIN 7991) with nuts for the sled: 8 × M3 × 16 for the clamps and 2 × M3 × 12 for the belt clamp and its strip;
+  - 1 × M3 × 12 as the tilt board's pin;
+  - 4 × M3 × 8 for the box lid, cut into the posts' 2.5 mm holes.
+- **Small screws:** 4 × M2 × 6 self-tapping for the servo horn on the board's flange, 4 × M2.5 × 6 for the perfboard on its standoffs.
+- **Electronics:** see the firmware section.
+
+**Assembly:**
+- **Frame:**
+  - posts on the feet, with a joint plate on the outer end face of each;
+  - rails between the posts at the top, with a rail plate on the outer face across each rail end and its post;
+  - beams across the rails, with a corner bracket on each beam's outer side.
+  - Everything sits on outer faces, so nothing reaches into the bins' way out.
+- **Base:** stand it on the beams. Screw the left cradle into the left beam's outer slot and the right cradle onto the right beam's top slot, so their corner hooks hold the base.
+- **Feed drive:**
+  - the wheels on the threaded rods as on the feeder;
+  - the motor mount on the base's front wall, with the bracket's three screws;
+  - the couplers, then the motors from the front.
+- **Tilt board:** assemble the board, its pin screw and the bracket off the machine, then screw the bracket under the right beam. Once it is in place, the pin screw is out of reach. Screw the servo into its cradle, put the horn on, and screw the board's flange to the horn.
+- **Sled:**
+  - rod holders on the feet, the one with the switch at the back left;
+  - rods through the clamps with their bearings;
+  - clamps under the sled plate, each bearing between the clamp's end walls, with countersunk screws from the pockets and nuts in the clamps' undersides;
+  - the idler between its holders on the left foot;
+  - the sled motor on its mount outside the right foot;
+  - the belt around pulley and idler, its two ends laid teeth up into the belt clamp's groove and pressed in by the strip below it.
+- **Bins:** they sit in the sled's pockets. In every sled position each one comes out to the front or the back when lifted over its pocket's edge, and the slot in its outer wall reaches under the stack.
+- **Electronics box:** it stands on the table against the right foot's outer face, behind the sled motor, screwed into the foot's slot. The ESP32 sits flat on the perfboard, on low headers or soldered directly, with its USB-C socket under the opening in the box's top. The DC jack is in the wall facing the back.
+- **Cables:** they run in clips to the box:
+  - the feed motors along the front rail and the right beam;
+  - the servo and the gloss LED along the right beam;
+  - the home switch up the left back post;
+  - everything else along the back rail, then down the right back post.
+  - Before the lid goes on, lay the cables into the notches in the top.
+
+**Before the first print:** test the drop with cardboard. Hold a plate at 30° over a box 100 mm deep and check that a card in a sleeve slides off it into the box without wedging against the far wall.
+
 ### Deck analysis
 
 The analysis checks a deck against targets kept in `backend/src/config/analysis.toml`:
