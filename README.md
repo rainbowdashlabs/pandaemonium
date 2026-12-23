@@ -251,7 +251,7 @@ script plus its own parts and writes the print files to `hardware/card-sorter/pr
 | `hub_feed.stl`, `hub_field.stl` | PLA or PETG | 2 each | |
 | `cradle_left.stl`, `cradle_right.stl` | PETG | 1 each | the right one stands about 185 mm tall: use a brim; its lower corner hook is an 8 mm overhang |
 | `motor_mount.stl` | PETG | 1 | |
-| `tilt_board.stl`, `tilt_bracket.stl` | PETG | 1 each | |
+| `tilt_board.stl`, `tilt_bracket.stl`, `tilt_stop.stl` | PETG | 1 each | the stop is glued into the board's seat |
 | `sled.stl` | PLA or PETG | 1 | 224 × 220 mm |
 | `sled_clamp.stl` | PETG | 4 | |
 | `sled_belt_clamp.stl`, `sled_belt_strip.stl` | PETG | 1 each | |
@@ -320,6 +320,12 @@ script plus its own parts and writes the print files to `hardware/card-sorter/pr
   - Before the lid goes on, lay the cables into the notches in the top.
 
 **Before the first print:** test the drop with cardboard. Hold a plate at 30° over a box 100 mm deep and check that a card in a sleeve slides off it into the box without wedging against the far wall.
+
+**How a card lands:**
+- Two guide fins in the output bay, part of the base, on both sides of the drop, keep a falling card straight.
+- A stop across the far end of the tilt board keeps it from sliding beyond. The stop is printed on its own (`tilt_stop.stl`) and glued into its seat on the board.
+- Shallow grooves across the board in the tipping direction let it glide off sideways but keep it from turning as it lands.
+- While the card tips over the edge, between 30 and 46 mm of the stroke, both wheels run slowly. The card tips instead of being thrown.
 
 #### Electronics and firmware
 

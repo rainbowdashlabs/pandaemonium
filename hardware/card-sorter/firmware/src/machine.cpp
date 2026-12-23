@@ -150,12 +150,30 @@ bool Machine::route(uint8_t targetRow, uint8_t column) {
     return true;
 }
 
+namespace {
+void setWheelSpeed(float speed) {
+    uint32_t hertz = static_cast<uint32_t>(speed * mechanics::WHEEL_STEPS_PER_MM);
+    feedWheel->setSpeedInHz(hertz);
+    fieldWheel->setSpeedInHz(hertz);
+}
+
+/** Moves both wheels by their share of one stretch of the stroke, from `from` to `to` millimetres, at `speed`. */
+void feedStretch(float from, float to, float handover, float speed) {
+    setWheelSpeed(speed);
+    float feedFrom = min(from, handover);
+    float feedTo = min(to, handover);
+    if (feedTo > feedFrom) {
+        feedWheel->move(wheelSteps(feedTo - feedFrom));
+    }
+    fieldWheel->move(wheelSteps(to - from));
+}
+}
+
 void Machine::feed() {
     enable();
     job = Job::FEED;
     phase = 0;
-    feedWheel->move(wheelSteps(settings.feedHandover));
-    fieldWheel->move(wheelSteps(settings.feedStroke));
+    feedStretch(0.0f, min(defaults::DROP_FROM, settings.feedStroke), settings.feedHandover, defaults::WHEEL_SPEED);
 }
 
 bool Machine::tilt(uint8_t targetRow) {
@@ -201,6 +219,7 @@ void Machine::stop() {
     feedWheel->forceStop();
     fieldWheel->forceStop();
     sled->forceStop();
+    setWheelSpeed(defaults::WHEEL_SPEED);
     tiltServo.write(static_cast<int>(settings.tiltCentre));
     job = Job::NONE;
     lastActive = millis();
@@ -264,8 +283,17 @@ bool Machine::update(Outcome &outcome) {
         }
         return false;
     case Job::FEED:
-        if (phase == 0 && !feedWheel->isRunning() && !fieldWheel->isRunning()) {
-            startTilt(row);
+        if (phase < 3 && !feedWheel->isRunning() && !fieldWheel->isRunning()) {
+            float from = phase == 0 ? defaults::DROP_FROM : defaults::DROP_TO;
+            float to = phase == 0 ? defaults::DROP_TO : settings.feedStroke;
+            phase++;
+            if (phase < 3 && settings.feedStroke > from) {
+                feedStretch(from, min(to, settings.feedStroke), settings.feedHandover,
+                            phase == 1 ? defaults::DROP_SPEED : defaults::WHEEL_SPEED);
+            } else {
+                setWheelSpeed(defaults::WHEEL_SPEED);
+                startTilt(row);
+            }
         } else if (phase >= 10) {
             break;
         }

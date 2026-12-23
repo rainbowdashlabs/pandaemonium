@@ -76,6 +76,9 @@ TILT_FLANGE = 22.0
 TILT_FLANGE_THICKNESS = 3.0
 TILT_HUB_X = (feeder.OUTPUT_EDGE_X - 0.5 - TILT_FLANGE_THICKNESS, 211.0)
 HORN = {"diameter": 20.0, "thickness": 2.0, "screw_circle": 7.0}
+STOP = {"x": (209.5, TILT_X[1]), "height": 8.0, "seat": 0.8}
+GROOVES = {"depth": 0.6, "width": 1.2, "pitch": 8.0}
+FINS = {"gap": 0.5, "x": (feeder.OUTPUT_EDGE_X + 0.5, 209.0), "bottom": 0.5, "root": 5.0}
 HORN_SCREW_ANGLES = (200.0, 250.0, 290.0, 340.0)
 SERVO = {
     "length": 22.8,
@@ -212,6 +215,7 @@ PRINT_TURNS = {
     "cradle_right": (90.0, 0.0, 0.0),
     "motor_mount": (180.0, 0.0, 0.0),
     "tilt_board": (180.0, 0.0, 0.0),
+    "tilt_stop": (0.0, 90.0, 0.0),
     "sled_belt_clamp": (180.0, 0.0, 0.0),
     "sled_belt_strip": (0.0, 0.0, 0.0),
     "sled_clamp_0": (180.0, 0.0, 0.0),
@@ -518,7 +522,11 @@ def build_tilt_board() -> list[bpy.types.Object]:
     The tilt board under the output bay, below the base: a card pushed over the drop edge lands
     on it lying flat; the servo then tips it TILT_ANGLE to the back or the front, and the card slides
     off its edge into the bin row on that side. The board is longer than a card in x, so a card
-    never overhangs onto the bracket. A hub along x around the pivot carries it: it reaches left
+    never overhangs onto the bracket. A stop across its far end, a separate bar glued into a seat,
+    keeps a card that comes over the edge with some speed from sliding beyond it; shallow grooves
+    across the board in the tipping direction let the card glide sideways when the board tips and
+    keep it from turning as it lands. The board prints with its face on the bed, so the stop is
+    printed on its own. A hub along x around the pivot carries it: it reaches left
     under the deck, where its flange, no higher than the plate's top, is screwed to the servo's horn
     below the pivot, so neither stands where a card lands; at the other end a bore takes the pin
     screw in the bracket's post.
@@ -542,13 +550,39 @@ def build_tilt_board() -> list[bpy.types.Object]:
         ),
     )
     feeder.join(board, flange)
+    feeder.cut(
+        board,
+        feeder.cutter(
+            "stop_seat",
+            feeder.box(
+                (STOP["x"][0] - 0.1, STOP["x"][1] + 0.1), (y - TILT_HALF - 1, y + TILT_HALF + 1), (top - STOP["seat"], top + 1.0)
+            ),
+        ),
+    )
+    groove = TILT_X[0] + GROOVES["pitch"] / 2
+    while groove + GROOVES["width"] < STOP["x"][0] - 1.0:
+        feeder.cut(
+            board,
+            feeder.cutter(
+                "tilt_groove",
+                feeder.box(
+                    (groove, groove + GROOVES["width"]),
+                    (y - TILT_HALF - 1, y + TILT_HALF + 1),
+                    (top - GROOVES["depth"], top + 1.0),
+                ),
+            ),
+        )
+        groove += GROOVES["pitch"]
     feeder.cut(board, feeder.cutter("tilt_pin", x_cylinder(PIN["bore"] / 2, (TILT_X[1] - PIN["depth"], TILT_X[1] + 1.0), (y, z))))
     for index, (hole_y, hole_z) in enumerate(horn_screws()):
         feeder.cut(
             board,
             feeder.cutter(f"horn_screw_{index}", x_cylinder(1.0, (TILT_HUB_X[0] - 1.0, TILT_HUB_X[0] + 6.0), (hole_y, hole_z))),
         )
-    return [board]
+    stop = feeder.mesh_object(
+        "tilt_stop", feeder.box(STOP["x"], (y - TILT_HALF, y + TILT_HALF), (top - STOP["seat"], top + STOP["height"]))
+    )
+    return [board, stop]
 
 
 def horn_screws() -> list[tuple[float, float]]:
@@ -1207,9 +1241,35 @@ def build_cable_clips() -> list[bpy.types.Object]:
     return parts
 
 
+def drop_fins(base: bpy.types.Object) -> None:
+    """
+    Two guide fins in the output bay on both sides of the drop, from the deck's top down to
+    FINS["bottom"] above the base's bottom: they keep a falling card straight and in line, just
+    outside the tilt board's edges at rest, where the tipping board never reaches. Each reaches
+    into the deck plate beside the bay and has a root under it, and stands on the bed when the base
+    prints upside down.
+    """
+    y, _ = TILT_PIVOT
+    plate_bottom = feeder.DECK_TOP - feeder.DECK_PLATE
+    for side, edge in ((-1, feeder.OUTPUT_Y[0]), (1, feeder.OUTPUT_Y[1])):
+        inner = y + side * (TILT_HALF + FINS["gap"])
+        fin_y = tuple(sorted((inner, edge + side * 0.1)))
+        root_y = tuple(sorted((inner, edge + side * FINS["root"])))
+        feeder.join(
+            base, feeder.mesh_object(f"_drop_fin_{side}", feeder.box(FINS["x"], fin_y, (FINS["bottom"], feeder.DECK_TOP)))
+        )
+        feeder.join(
+            base,
+            feeder.mesh_object(f"_drop_fin_root_{side}", feeder.box(FINS["x"], root_y, (plate_bottom - 2.0, plate_bottom + 0.1))),
+        )
+
+
 def sorter_base_additions() -> tuple:
-    """What the sorter needs inside the base: the deck's pin holes, the drive's bearings and bosses, the hood's bosses."""
-    return feeder.pin_holes, feeder.drive_base_additions, feeder.hood_base_additions
+    """
+    What the sorter needs inside the base: the deck's pin holes, the drive's bearings and bosses,
+    the hood's bosses and the drop's guide fins.
+    """
+    return feeder.pin_holes, feeder.drive_base_additions, feeder.hood_base_additions, drop_fins
 
 
 def build_unlifted() -> dict[str, list[bpy.types.Object]]:

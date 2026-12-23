@@ -49,7 +49,10 @@ class Machine {
     /** Moves the sled so `column` stands under the tilt board, and remembers `row` for the next feed. */
     bool route(uint8_t row, uint8_t column);
 
-    /** One feed stroke, then the tilt board tips to the remembered row and back. */
+    /**
+     * One feed stroke in three stretches, the middle one slow while the card in the field tips over
+     * the drop edge (DROP_FROM to DROP_TO), then the tilt board tips to the remembered row and back.
+     */
     void feed();
 
     /** Tips the tilt board to `row` and back, without feeding. */

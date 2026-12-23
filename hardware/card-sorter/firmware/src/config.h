@@ -6,6 +6,10 @@
  * The column distances are measured from the home switch to each bin column under the tilt board;
  * column 0 is the farthest from the switch, row 0 the back row (the servo turns to centre + angle).
  * The sled may go at most SLED_LIMIT from the switch, where it reaches the right rod holders.
+ * Between DROP_FROM and DROP_TO of a feed stroke the card in the field tips over the drop edge;
+ * both wheels run at DROP_SPEED there, so it tips instead of being thrown onto the tilt board. The
+ * window holds for strokes of about 60 to 75 mm; a stroke calibrated far outside that moves the
+ * moment the card tips (about 105.6 mm minus the stroke) out of it.
  */
 #pragma once
 
@@ -54,6 +58,9 @@ constexpr float TILT_CENTRE = 90.0;
 constexpr float COLUMN_DISTANCE[mechanics::COLUMNS] = {158.5, 84.5, 10.5};
 constexpr float WHEEL_SPEED = 120.0;
 constexpr float WHEEL_ACCELERATION = 600.0;
+constexpr float DROP_FROM = 30.0;
+constexpr float DROP_TO = 46.0;
+constexpr float DROP_SPEED = 30.0;
 constexpr float SLED_SPEED = 150.0;
 constexpr float SLED_ACCELERATION = 400.0;
 constexpr uint16_t WHEEL_CURRENT_MA = 700;
