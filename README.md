@@ -289,7 +289,7 @@ script plus its own parts and writes the print files to `hardware/card-sorter/pr
   - 1 × M3 × 12 as the tilt board's pin;
   - 4 × M3 × 8 for the box lid, cut into the posts' 2.5 mm holes.
 - **Small screws:** 4 × M2 × 6 self-tapping for the servo horn on the board's flange, 4 × M2.5 × 6 for the perfboard on its standoffs.
-- **Electronics:** see the firmware section.
+- **Electronics:** see "Electronics and firmware" below.
 
 **Assembly:**
 - **Frame:**
@@ -320,6 +320,57 @@ script plus its own parts and writes the print files to `hardware/card-sorter/pr
   - Before the lid goes on, lay the cables into the notches in the top.
 
 **Before the first print:** test the drop with cardboard. Hold a plate at 30° over a box 100 mm deep and check that a card in a sleeve slides off it into the box without wedging against the far wall.
+
+#### Electronics and firmware
+
+The sorter is driven by an ESP32-S3 DevKitC with three TMC2209 drivers on a perfboard in the
+electronics box. Parts:
+- ESP32-S3 DevKitC-1 (N8 or N16R8);
+- 3 × TMC2209 modules;
+- a 12 V / 3 A power supply with a 5.5 × 2.1 mm panel jack, and a 5 V / 3 A buck converter for the ESP32 and the servo;
+- an NPN transistor with resistors for the gloss LED, and optionally a logic-level MOSFET for the hood's LED strip;
+- a 100 × 70 mm perfboard, headers and cables.
+
+| Signal | GPIO | Goes to |
+|---|---|---|
+| Feed wheel STEP / DIR | 4 / 5 | TMC2209 at UART address 0 |
+| Field wheel STEP / DIR | 6 / 7 | TMC2209 at UART address 1 |
+| Sled STEP / DIR | 15 / 16 | TMC2209 at UART address 2 |
+| Drivers EN (all three) | 17 | low enables |
+| Drivers UART TX / RX | 18 / 8 | PDN_UART of all three, TX through 1 kΩ |
+| Tilt servo | 9 | MG90S signal, servo on 5 V |
+| Home switch | 10 | to GND, normally open |
+| Gloss LED | 11 | transistor base |
+| Hood light | 12 | MOSFET gate (PWM) |
+
+Each TMC2209's address is set with MS1/MS2: 0 = both low, 1 = MS1 high, 2 = MS2 high.
+
+**Flashing:** `hardware/card-sorter/firmware` is a PlatformIO project. Run `pio run -t upload` with the
+ESP32 on its USB port marked USB.
+
+**Setting up:**
+1. Without stored WLAN, the sorter opens the access point `Pandaemonium-Sorter-XXXX`.
+2. Its page takes the WLAN, the server address (for example `wss://cards.example.org`) and the
+   pairing code that Pandaemonium shows under "Sortierer koppeln".
+3. The sorter then trades the code for its own token and keeps it.
+4. Holding the BOOT button for three seconds forgets everything and opens the access point again.
+
+A `wss://` server must have a Let's Encrypt certificate; `ws://` is accepted for a server on the local network.
+
+**Testing without a server:** the same commands as from the server arrive as JSON lines on the USB
+serial port (115200 baud), for example:
+- `{"seq":1,"type":"home"}`;
+- `{"seq":2,"type":"route","row":0,"column":1}`;
+- `{"seq":3,"type":"feed"}`;
+- `{"seq":4,"type":"jog","axis":"field","mm":5}`;
+- `{"seq":5,"type":"calibrate","feedStroke":69.9}`.
+
+The calibration is kept in the ESP32's flash.
+
+**Rows and columns:** `route` takes a `row` (0 the back row, 1 the front row) and a `column` (0 the
+column farthest from the home switch at the left, 2 the nearest). Bin `row × 3 + column` in
+Pandaemonium is that bin. The sled stays within 165 mm of the switch; `calibrate` refuses columns
+beyond that, a handover longer than the stroke, and tilts that would leave the servo's range.
 
 ### Deck analysis
 
