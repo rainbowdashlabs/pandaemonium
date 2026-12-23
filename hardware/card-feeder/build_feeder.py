@@ -13,6 +13,7 @@ import json
 import math
 import struct
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import bmesh
@@ -352,17 +353,22 @@ def drop_chamfer() -> bmesh.types.BMesh:
     return mesh
 
 
-def build_base() -> list[bpy.types.Object]:
+def build_base(bottom: float = 0.0,
+               additions: tuple[Callable[[bpy.types.Object], None], ...] = ()) -> list[bpy.types.Object]:
     """
     The base: an open box whose top plate is the deck, printed upside down so the markers and
     patches lie on the build plate. The base is grey, so the deck itself is the grey patch; white
     inlays carry each marker with its quiet zone and form the white patch, black inlays the
-    markers' cells and the black patch. The output bay is open to the right for the drawer.
+    markers' cells and the black patch. The output bay is open to the right.
+
+    Its walls reach down to `bottom`, the table under the lever feeder. `additions` add what the
+    machine needs inside the box; `build()` passes the lever feeder's (FEEDER_BASE_ADDITIONS), the
+    sorter its own.
     """
-    base = mesh_object("base", box(BASE_X, BASE_Y, (0.0, DECK_TOP)), "grey")
+    base = mesh_object("base", box(BASE_X, BASE_Y, (bottom, DECK_TOP)), "grey")
     cut(base, cutter("cavity", box((BASE_X[0] + WALL, BASE_X[1] - WALL), (BASE_Y[0] + WALL, BASE_Y[1] - WALL),
-                                   (-1.0, DECK_TOP - DECK_PLATE))))
-    cut(base, cutter("output", box((OUTPUT_EDGE_X, BASE_X[1] + 1), OUTPUT_Y, (-1.0, DECK_TOP + 1))))
+                                   (bottom - 1.0, DECK_TOP - DECK_PLATE))))
+    cut(base, cutter("output", box((OUTPUT_EDGE_X, BASE_X[1] + 1), OUTPUT_Y, (bottom - 1.0, DECK_TOP + 1))))
     for index, slot in enumerate(wheel_slots()):
         cut(base, cutter(f"wheel_slot_{index}", slot))
     white = cells_solid("base_white", marker_fields() + [patch("white")], DECK_TOP, INLAY_DEPTH, "white")
@@ -370,11 +376,10 @@ def build_base() -> list[bpy.types.Object]:
     cut(white, black, keep_tool=True)
     cut(base, white, keep_tool=True)
     cut(base, black, keep_tool=True)
-    base_additions(base)
-    drive_base_additions(base)
-    hood_base_additions(base)
+    for addition in additions:
+        addition(base)
     cut(base, cutter("drop_chamfer", drop_chamfer()))
-    cut(base, cutter("grip_recess", grip_recess()))
+    cut(base, cutter("grip_recess", grip_recess(bottom)))
     keep_own_material(base)
     keep_own_material(white)
     return [base, white, black]
@@ -492,14 +497,14 @@ def grip_window(x: tuple[float, float], bottom: float) -> bmesh.types.BMesh:
     return box(x, y, (bottom, DECK_TOP + SHAFT_HEIGHT - GRIP_BRIDGE))
 
 
-def grip_recess() -> bmesh.types.BMesh:
+def grip_recess(bottom: float = 0.0) -> bmesh.types.BMesh:
     """
     The recess in the base under the grip window: GRIP_RECESS_REACH into the deck from its outer
     edge, through the deck plate and the outer wall down to the table, so the fingers get under the
     bottom card and the upside-down print has no long bridge there.
     """
     y = (TRACK_CENTRE_Y - GRIP_WIDTH / 2, TRACK_CENTRE_Y + GRIP_WIDTH / 2)
-    return box((BASE_X[0] - 1, BASE_X[0] + GRIP_RECESS_REACH), y, (-1.0, DECK_TOP + 1))
+    return box((BASE_X[0] - 1, BASE_X[0] + GRIP_RECESS_REACH), y, (bottom - 1.0, DECK_TOP + 1))
 
 
 def build_gate(mode: str) -> list[bpy.types.Object]:
@@ -622,10 +627,14 @@ def extrude_yz(outline: list[tuple[float, float]], x: tuple[float, float]) -> bm
     return mesh
 
 
-def base_additions(base: bpy.types.Object) -> None:
-    """Pin holes for the shaft and the guides, and the drawer's side rails with their guide ribs and end stops."""
+def pin_holes(base: bpy.types.Object) -> None:
+    """Pin holes in the deck for the shaft and the guides."""
     for index, (x, y) in enumerate(pin_positions()):
         cut(base, cutter(f"pin_hole_{index}", cylinder(x, y, (DECK_TOP - DECK_PLATE - 1, DECK_TOP + 1), PIN_HOLE_DIAMETER)))
+
+
+def drawer_rails(base: bpy.types.Object) -> None:
+    """The drawer's side rails with their guide ribs and end stops."""
     rail_x = (OUTPUT_EDGE_X - 1.6, BASE_X[1] - WALL)
     for side, rail_y in (("low", (OUTPUT_Y[0] - DRAWER_WALL, OUTPUT_Y[0])), ("high", (OUTPUT_Y[1], OUTPUT_Y[1] + DRAWER_WALL))):
         join(base, mesh_object(f"_drawer_rail_{side}", box(rail_x, rail_y, (0.0, DECK_TOP - DECK_PLATE + 0.1))))
@@ -1608,16 +1617,42 @@ def setup_units() -> None:
     settings.length_unit = "MILLIMETERS"
 
 
-def build() -> dict[str, list[bpy.types.Object]]:
-    """Builds every part into a fresh scene and returns them by part."""
-    clear_scene()
-    setup_units()
-    parts = {"base": build_base(), "shaft": build_shaft(), "back_plate": build_back_plate(), "drawer": build_drawer()}
+FEEDER_BASE_ADDITIONS = (pin_holes, drawer_rails, drive_base_additions, hood_base_additions)
+
+
+def build_shared() -> dict[str, list[bpy.types.Object]]:
+    """
+    The parts the lever feeder and the sorter share, at the lever feeder's deck height: everything
+    on the deck (shaft, back plate, gates, guides), the wheels, the hood and the phone insert.
+    """
+    parts = {"shaft": build_shaft(), "back_plate": build_back_plate()}
     for mode in GATE_GAPS:
         parts[f"gate_{mode}"] = build_gate(mode)
         parts[f"guides_{mode}"] = build_guides(mode)
-    parts.update({"wheels": build_wheels(), "pinions": build_pinions(), "lever": build_lever(), "bracket": build_bracket(),
-                  "axle_parts": build_axle_parts(), "hood": build_hood(), "insert": build_phone_insert()})
+    parts.update({"wheels": build_wheels(), "hood": build_hood(), "insert": build_phone_insert()})
+    return parts
+
+
+def lift(parts: list[bpy.types.Object], height: float) -> None:
+    """
+    Moves parts up by `height` millimetres, baked into their meshes so exports and booleans see it.
+    Everything that works in feeder coordinates (DECK_TOP, `axle`, `hood_top`, `camera_point`,
+    `render_phone_view`, the clearance checks) does not follow, so it runs on the parts before they
+    are lifted, and lifting comes last.
+    """
+    shift = mathutils.Matrix.Translation((0.0, 0.0, height))
+    for part in parts:
+        part.data.transform(shift)
+        part.data.update()
+
+
+def build() -> dict[str, list[bpy.types.Object]]:
+    """Builds every part of the lever feeder into a fresh scene and returns them by part."""
+    clear_scene()
+    setup_units()
+    parts = {"base": build_base(additions=FEEDER_BASE_ADDITIONS), "drawer": build_drawer(), **build_shared()}
+    parts.update({"pinions": build_pinions(), "lever": build_lever(), "bracket": build_bracket(),
+                  "axle_parts": build_axle_parts()})
     return parts
 
 
