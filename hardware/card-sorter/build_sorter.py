@@ -178,7 +178,7 @@ BOX_LID = 2.4
 BOARD = {"width": 70.0, "height": 100.0, "standoff": 6.0, "hole": 2.1, "inset": 3.5, "lift": 20.0}
 ESP32 = {"width": 26.0, "length": 69.0, "usb_inset": 2.0}
 BOX_OPENINGS = {"dc_jack": 8.0, "usb": (13.0, 10.0), "cable_notch": (16.0, 12.0)}
-CLIP = {"length": 10.0, "neck": 4.0, "lip": 1.9, "barb": 7.4, "barb_height": 1.9, "slit": 1.2, "cable": 6.0, "wall": 1.6}
+CLIP = {"length": 10.0, "neck": 4.0, "lip": 1.9, "barb": 6.6, "barb_height": 1.9, "slit": 1.8, "cable": 6.0, "wall": 1.6}
 CLIP_PLACES = (
     *(((x, FRAME_Y[0], (RAIL_Z[0] + RAIL_Z[1]) / 2), "-y", "+x") for x in (40.0, 130.0, 230.0, 330.0)),
     *(((BEAMS_X[1][1], y, (BEAM_Z[0] + BEAM_Z[1]) / 2), "+x", "+y") for y in (50.0, 130.0, 210.0)),
