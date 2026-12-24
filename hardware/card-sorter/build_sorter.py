@@ -49,21 +49,21 @@ CRADLE_TAB = 9.3
 
 MOTOR = {
     "size": 42.3,
-    "length": 40.0,
     "pattern": 31.0,
     "boss": 22.0,
     "boss_height": 2.0,
     "shaft": 5.0,
-    "shaft_length": 24.0,
     "screw": 3.4,
 }
+WHEEL_MOTOR = {"length": 23.5, "shaft_length": 21.0}
+SLED_MOTOR = {"length": 38.0}
 COUPLER = {"diameter": 19.0, "length": 25.0}
 MOUNT_PLATE = 5.0
 MOUNT_ARM = 4.0
 MOUNT_GAP = 2.0
 MOUNT_MARGIN = 3.0
 COUPLER_Y = feeder.BASE_Y[1] + MOUNT_PLATE + MOUNT_GAP + COUPLER["length"] / 2
-MOTOR_FACE_Y = COUPLER_Y + MOTOR["shaft_length"]
+MOTOR_FACE_Y = COUPLER_Y + WHEEL_MOTOR["shaft_length"]
 ROD_INNER_END = {"feed": feeder.FEED_BLOCK_Y[0] - 6.0, "field": feeder.FIELD_BLOCK_Y[0] - 6.0}
 
 TILT_PIVOT = (124.0, -8.0)
@@ -412,7 +412,7 @@ def build_motors() -> list[bpy.types.Object]:
         centre = feeder.axle(kind)
         body = feeder.box(
             (centre[0] - half, centre[0] + half),
-            (MOTOR_FACE_Y, MOTOR_FACE_Y + MOTOR["length"]),
+            (MOTOR_FACE_Y, MOTOR_FACE_Y + WHEEL_MOTOR["length"]),
             (centre[1] - half, centre[1] + half),
         )
         parts.append(bought(f"nema_{kind}", body, "steel"))
@@ -870,7 +870,7 @@ def build_sled_drive() -> list[bpy.types.Object]:
     half = MOTOR["size"] / 2
     belt_y = (BELT_Y[0] + BELT_Y[1]) / 2
     motor_x = (SLED_MOTOR_X - half, SLED_MOTOR_X + half)
-    motor_y = (belt_y + PULLEY["width"] / 2 + 6.0, belt_y + PULLEY["width"] / 2 + 6.0 + MOTOR["length"])
+    motor_y = (belt_y + PULLEY["width"] / 2 + 6.0, belt_y + PULLEY["width"] / 2 + 6.0 + SLED_MOTOR["length"])
     pulley_x = motor_x[0] + half
     parts.append(bought("nema_sled", feeder.box(motor_x, motor_y, (ROD_Z - half, ROD_Z + half)), "steel"))
     plate_y = (motor_y[0] - 5.0, motor_y[0])
