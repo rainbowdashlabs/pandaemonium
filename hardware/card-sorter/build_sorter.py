@@ -49,21 +49,21 @@ CRADLE_TAB = 9.3
 
 MOTOR = {
     "size": 42.3,
-    "length": 40.0,
     "pattern": 31.0,
     "boss": 22.0,
     "boss_height": 2.0,
     "shaft": 5.0,
-    "shaft_length": 24.0,
     "screw": 3.4,
 }
+WHEEL_MOTOR = {"length": 23.5, "shaft_length": 21.0}
+SLED_MOTOR = {"length": 38.0}
 COUPLER = {"diameter": 19.0, "length": 25.0}
 MOUNT_PLATE = 5.0
 MOUNT_ARM = 4.0
 MOUNT_GAP = 2.0
 MOUNT_MARGIN = 3.0
 COUPLER_Y = feeder.BASE_Y[1] + MOUNT_PLATE + MOUNT_GAP + COUPLER["length"] / 2
-MOTOR_FACE_Y = COUPLER_Y + MOTOR["shaft_length"]
+MOTOR_FACE_Y = COUPLER_Y + WHEEL_MOTOR["shaft_length"]
 ROD_INNER_END = {"feed": feeder.FEED_BLOCK_Y[0] - 6.0, "field": feeder.FIELD_BLOCK_Y[0] - 6.0}
 
 TILT_PIVOT = (124.0, -8.0)
@@ -75,21 +75,22 @@ TILT_HUB = 8.0
 TILT_FLANGE = 22.0
 TILT_FLANGE_THICKNESS = 3.0
 TILT_HUB_X = (feeder.OUTPUT_EDGE_X - 0.5 - TILT_FLANGE_THICKNESS, 211.0)
-HORN = {"diameter": 20.0, "thickness": 2.0, "screw_circle": 7.0}
+HORN = {"length": 21.5, "arm_width": 4.5, "hub": 8.0, "thickness": 2.0, "screw_radius": 8.4}
 STOP = {"x": (209.5, TILT_X[1]), "height": 8.0, "seat": 0.8}
 GROOVES = {"depth": 0.6, "width": 1.2, "pitch": 8.0}
 FINS = {"gap": 0.5, "x": (feeder.OUTPUT_EDGE_X + 0.5, 209.0), "bottom": 0.5, "root": 5.0}
-HORN_SCREW_ANGLES = (200.0, 250.0, 290.0, 340.0)
 SERVO = {
     "length": 22.8,
     "width": 12.2,
     "height": 22.5,
-    "output": 5.5,
+    "output": 5.8,
+    "shaft_tip": 10.2,
     "tab_span": 32.5,
     "tab_height": 2.5,
     "tab_from_top": 4.5,
     "shaft_from_end": 6.0,
 }
+SHAFT_POCKET = {"diameter": 6.0, "margin": 0.6}
 PIN = {"diameter": 3.0, "bore": 2.5, "depth": 8.0}
 PIVOT_POST_X = (TILT_X[1] + 0.5, 214.0)
 SPINE_Y = (118.0, 130.0)
@@ -97,6 +98,8 @@ SPINE_Z = (-24.0, -20.0)
 BRACKET_FOOT_Y = (104.0, 144.0)
 BRACKET_PLATE = 4.0
 BRACKET_SCREW = 5.5
+HOLDER_HALF_WIDTH = 8.0
+ROD_CLAMP_SCREW = 2.6
 
 CARD_LENGTH_SLEEVED = 91.0
 DROP_MARGIN = 3.0
@@ -178,7 +181,8 @@ BOX_LID = 2.4
 BOARD = {"width": 70.0, "height": 100.0, "standoff": 6.0, "hole": 2.1, "inset": 3.5, "lift": 20.0}
 ESP32 = {"width": 26.0, "length": 69.0, "usb_inset": 2.0}
 BOX_OPENINGS = {"dc_jack": 8.0, "usb": (13.0, 10.0), "cable_notch": (16.0, 12.0)}
-CLIP = {"length": 10.0, "neck": 4.0, "lip": 1.9, "barb": 7.4, "barb_height": 1.9, "slit": 1.2, "cable": 6.0, "wall": 1.6}
+CLIP = {"length": 10.0, "neck": 4.0, "lip": 1.9, "barb": 6.6, "barb_height": 1.9, "slit": 1.8, "cable": 6.0, "wall": 1.6}
+TONGUE_HALF_LENGTH = CLIP["length"] / 2
 CLIP_PLACES = (
     *(((x, FRAME_Y[0], (RAIL_Z[0] + RAIL_Z[1]) / 2), "-y", "+x") for x in (40.0, 130.0, 230.0, 330.0)),
     *(((BEAMS_X[1][1], y, (BEAM_Z[0] + BEAM_Z[1]) / 2), "+x", "+y") for y in (50.0, 130.0, 210.0)),
@@ -225,6 +229,10 @@ PRINT_TURNS = {
     "rail_plate_0": (90.0, 0.0, 0.0),
     "joint_plate_0": (0.0, 90.0, 0.0),
     "cable_clip_0": (0.0, 90.0, 0.0),
+    "rod_holder_0": (180.0, 0.0, 0.0),
+    "rod_holder_switch": (180.0, 0.0, 0.0),
+    "idler_holder_back": (180.0, 0.0, 0.0),
+    "idler_holder_front": (180.0, 0.0, 0.0),
 }
 PRINT_DUPLICATES = (
     *(f"corner_bracket_{index}" for index in range(1, 4)),
@@ -412,7 +420,7 @@ def build_motors() -> list[bpy.types.Object]:
         centre = feeder.axle(kind)
         body = feeder.box(
             (centre[0] - half, centre[0] + half),
-            (MOTOR_FACE_Y, MOTOR_FACE_Y + MOTOR["length"]),
+            (MOTOR_FACE_Y, MOTOR_FACE_Y + WHEEL_MOTOR["length"]),
             (centre[1] - half, centre[1] + half),
         )
         parts.append(bought(f"nema_{kind}", body, "steel"))
@@ -527,9 +535,9 @@ def build_tilt_board() -> list[bpy.types.Object]:
     across the board in the tipping direction let the card glide sideways when the board tips and
     keep it from turning as it lands. The board prints with its face on the bed, so the stop is
     printed on its own. A hub along x around the pivot carries it: it reaches left
-    under the deck, where its flange, no higher than the plate's top, is screwed to the servo's horn
-    below the pivot, so neither stands where a card lands; at the other end a bore takes the pin
-    screw in the bracket's post.
+    under the deck, where its flange, no higher than the plate's top, is pocketed for the tip of the servo's
+    shaft and screwed to its horn along the pivot line, so neither stands where a card lands; at the other
+    end a bore takes the pin screw in the bracket's post.
     """
     y, z = TILT_PIVOT
     top = z + TILT_HUB / 2
@@ -574,6 +582,13 @@ def build_tilt_board() -> list[bpy.types.Object]:
         )
         groove += GROOVES["pitch"]
     feeder.cut(board, feeder.cutter("tilt_pin", x_cylinder(PIN["bore"] / 2, (TILT_X[1] - PIN["depth"], TILT_X[1] + 1.0), (y, z))))
+    feeder.cut(
+        board,
+        feeder.cutter(
+            "shaft_pocket",
+            x_cylinder(SHAFT_POCKET["diameter"] / 2, (TILT_HUB_X[0] - 1.0, TILT_HUB_X[0] + shaft_pocket_depth()), (y, z)),
+        ),
+    )
     for index, (hole_y, hole_z) in enumerate(horn_screws()):
         feeder.cut(
             board,
@@ -586,12 +601,17 @@ def build_tilt_board() -> list[bpy.types.Object]:
 
 
 def horn_screws() -> list[tuple[float, float]]:
-    """The horn's screw holes (sheet y, z) that join it to the board's flange, all below the pivot."""
+    """
+    The horn's screw holes (sheet y, z) that join it to the board's flange: one on each arm of the
+    double-armed horn, which lies along y on the pivot line, so none stands above the flange's top.
+    """
     y, z = TILT_PIVOT
-    return [
-        (y + HORN["screw_circle"] * math.cos(math.radians(angle)), z + HORN["screw_circle"] * math.sin(math.radians(angle)))
-        for angle in HORN_SCREW_ANGLES
-    ]
+    return [(y - HORN["screw_radius"], z), (y + HORN["screw_radius"], z)]
+
+
+def shaft_pocket_depth() -> float:
+    """How deep the flange is pocketed for the servo shaft's tip, which stands out of the horn's far face."""
+    return SERVO["shaft_tip"] - SERVO["output"] - HORN["thickness"] + SHAFT_POCKET["margin"]
 
 
 def pose_tilt(board: bpy.types.Object, degrees: float) -> None:
@@ -666,10 +686,16 @@ def build_tilt_bracket() -> list[bpy.types.Object]:
         )
     weld(bracket)
     servo = bought("servo_tilt", feeder.box(servo_x, servo_y, servo_z), "steel")
-    output = bought("servo_tilt_output", x_cylinder(2.5, (servo_x[1], servo_x[1] + SERVO["output"]), (y, z)), "steel")
+    output = bought("servo_tilt_output", x_cylinder(2.5, (servo_x[1], servo_x[1] + SERVO["shaft_tip"]), (y, z)), "steel")
+    horn_x = (TILT_HUB_X[0] - HORN["thickness"], TILT_HUB_X[0])
     horn = bought(
-        "servo_tilt_horn", x_cylinder(HORN["diameter"] / 2, (TILT_HUB_X[0] - HORN["thickness"], TILT_HUB_X[0]), (y, z)), "black"
+        "servo_tilt_horn",
+        feeder.box(
+            horn_x, (y - HORN["length"] / 2, y + HORN["length"] / 2), (z - HORN["arm_width"] / 2, z + HORN["arm_width"] / 2)
+        ),
+        "black",
     )
+    feeder.join(horn, feeder.mesh_object("_horn_hub", x_cylinder(HORN["hub"] / 2, horn_x, (y, z))))
     pin = bought(
         "screw_tilt_pin",
         x_cylinder(PIN["diameter"] / 2 - 0.05, (TILT_X[1] - PIN["depth"] + 0.5, PIVOT_POST_X[1] + 2.0), (y, z)),
@@ -836,14 +862,28 @@ def belt_runs() -> tuple[float, float]:
     return ROD_Z - offset, ROD_Z + offset
 
 
+def add_snap_tongue(holder: bpy.types.Object, foot: tuple[float, float], y: tuple[float, float]) -> None:
+    """
+    Joins to the bottom of a holder a tongue that snaps into the foot's top slot, running along the
+    slot over `y` (sheet y): the cable clip's section with its barb under the slot's lips, split by
+    a slit so it springs in. The holder is pressed on and needs no screw; the load on it is its own
+    weight and the sled's, which the foot's top face carries, and the belt's pull across the slot,
+    which the lips hold.
+    """
+    middle = (foot[0] + foot[1]) / 2
+    section = [(middle + across, FOOT_Z[1] + depth) for across, depth in clip_outline()]
+    feeder.join(holder, feeder.mesh_object("_snap_tongue", feeder.extrude_xz(section, y)))
+
+
 def build_sled_drive() -> list[bpy.types.Object]:
     """
-    The sled's drive and the rods: the two 8 mm rods in printed holders on the feet; a NEMA 17
-    with a GT2 pulley on a mount screwed to the right foot's outer face, an L with a floor on the
-    table and two gussets beyond the pulley, clear of the belt, shaft along y; an idler between two
-    holders on the left foot; the belt between them, clamped to the sled; and the homing switch on
-    the left rod holder, whose lever the sled plate's left edge presses at HOME_X, a little beyond
-    its leftmost column position.
+    The sled's drive and the rods: the two 8 mm rods in printed holders on the feet, each snapped into
+    the foot's top slot and clamped by an M3 screw through its outer wall onto the rod, so a rod
+    cannot walk; a NEMA 17 with a GT2 pulley on a mount screwed to the right foot's outer face, an L
+    with a floor on the table and two gussets beyond the pulley, clear of the belt, shaft along y; an
+    idler between two holders on the left foot; the belt between them, clamped to the sled; and the
+    homing switch on the left rod holder, whose lever the sled plate's left edge presses at HOME_X, a
+    little beyond its leftmost column position.
     """
     parts = []
     plain = iter(range(3))
@@ -852,25 +892,23 @@ def build_sled_drive() -> list[bpy.types.Object]:
         for end, foot in (("left", (FRAME_X[0], FRAME_X[0] + PROFILE)), ("right", (FRAME_X[1] - PROFILE, FRAME_X[1]))):
             holder = feeder.mesh_object(
                 "rod_holder_switch" if (index, end) == (0, "left") else f"rod_holder_{next(plain)}",
-                feeder.box(foot, (y - 8.0, y + 8.0), (FOOT_Z[1], ROD_Z + 7.0)),
+                feeder.box(foot, (y - HOLDER_HALF_WIDTH, y + HOLDER_HALF_WIDTH), (FOOT_Z[1], ROD_Z + 7.0)),
             )
             feeder.cut(
                 holder, feeder.cutter("rod_seat", x_cylinder(ROD_DIAMETER / 2 + 0.1, (foot[0] - 1, foot[1] + 1), (y, ROD_Z)))
             )
+            inward = 1 if index == 0 else -1
+            add_snap_tongue(holder, foot, (y - TONGUE_HALF_LENGTH, y + TONGUE_HALF_LENGTH))
+            clamp_y = tuple(sorted((y, y - inward * (HOLDER_HALF_WIDTH + 1.0))))
             feeder.cut(
                 holder,
-                feeder.cutter(
-                    "rod_holder_screw",
-                    feeder.cylinder(
-                        (foot[0] + foot[1]) / 2, y + 5.0 if index == 0 else y - 5.0, (FOOT_Z[1] - 1, ROD_Z + 8.0), BRACKET_SCREW
-                    ),
-                ),
+                feeder.axle_hole("rod_clamp_screw", ((foot[0] + foot[1]) / 2, ROD_Z), clamp_y, ROD_CLAMP_SCREW),
             )
             parts.append(holder)
     half = MOTOR["size"] / 2
     belt_y = (BELT_Y[0] + BELT_Y[1]) / 2
     motor_x = (SLED_MOTOR_X - half, SLED_MOTOR_X + half)
-    motor_y = (belt_y + PULLEY["width"] / 2 + 6.0, belt_y + PULLEY["width"] / 2 + 6.0 + MOTOR["length"])
+    motor_y = (belt_y + PULLEY["width"] / 2 + 6.0, belt_y + PULLEY["width"] / 2 + 6.0 + SLED_MOTOR["length"])
     pulley_x = motor_x[0] + half
     parts.append(bought("nema_sled", feeder.box(motor_x, motor_y, (ROD_Z - half, ROD_Z + half)), "steel"))
     plate_y = (motor_y[0] - 5.0, motor_y[0])
@@ -931,10 +969,8 @@ def build_sled_drive() -> list[bpy.types.Object]:
             f"idler_holder_{side}", feeder.box((IDLER_X - 10.0, IDLER_X + 10.0), y, (FOOT_Z[1], ROD_Z + 8.0))
         )
         feeder.cut(idler, feeder.axle_hole("idler_axle", (IDLER_X, ROD_Z), (y[0] - 1.0, y[1] + 1.0), feeder.ROD_CLEARANCE))
-        outer = y[0] + 4.0 if side == "back" else y[1] - 4.0
-        feeder.cut(
-            idler, feeder.cutter("idler_screw", feeder.cylinder(IDLER_X, outer, (FOOT_Z[1] - 1, FOOT_Z[1] + 12.0), BRACKET_SCREW))
-        )
+        middle = sum(y) / 2
+        add_snap_tongue(idler, (IDLER_X - 10.0, IDLER_X + 10.0), (middle - TONGUE_HALF_LENGTH, middle + TONGUE_HALF_LENGTH))
         parts.append(idler)
     low, high = belt_runs()
     for name, z in (("low", low), ("high", high)):
