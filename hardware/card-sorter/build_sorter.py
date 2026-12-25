@@ -98,6 +98,8 @@ SPINE_Z = (-24.0, -20.0)
 BRACKET_FOOT_Y = (104.0, 144.0)
 BRACKET_PLATE = 4.0
 BRACKET_SCREW = 5.5
+HOLDER_HALF_WIDTH = 8.0
+ROD_CLAMP_SCREW = 2.6
 
 CARD_LENGTH_SLEEVED = 91.0
 DROP_MARGIN = 3.0
@@ -180,6 +182,7 @@ BOARD = {"width": 70.0, "height": 100.0, "standoff": 6.0, "hole": 2.1, "inset": 
 ESP32 = {"width": 26.0, "length": 69.0, "usb_inset": 2.0}
 BOX_OPENINGS = {"dc_jack": 8.0, "usb": (13.0, 10.0), "cable_notch": (16.0, 12.0)}
 CLIP = {"length": 10.0, "neck": 4.0, "lip": 1.9, "barb": 6.6, "barb_height": 1.9, "slit": 1.8, "cable": 6.0, "wall": 1.6}
+TONGUE_HALF_LENGTH = CLIP["length"] / 2
 CLIP_PLACES = (
     *(((x, FRAME_Y[0], (RAIL_Z[0] + RAIL_Z[1]) / 2), "-y", "+x") for x in (40.0, 130.0, 230.0, 330.0)),
     *(((BEAMS_X[1][1], y, (BEAM_Z[0] + BEAM_Z[1]) / 2), "+x", "+y") for y in (50.0, 130.0, 210.0)),
@@ -226,6 +229,10 @@ PRINT_TURNS = {
     "rail_plate_0": (90.0, 0.0, 0.0),
     "joint_plate_0": (0.0, 90.0, 0.0),
     "cable_clip_0": (0.0, 90.0, 0.0),
+    "rod_holder_0": (180.0, 0.0, 0.0),
+    "rod_holder_switch": (180.0, 0.0, 0.0),
+    "idler_holder_back": (180.0, 0.0, 0.0),
+    "idler_holder_front": (180.0, 0.0, 0.0),
 }
 PRINT_DUPLICATES = (
     *(f"corner_bracket_{index}" for index in range(1, 4)),
@@ -855,14 +862,28 @@ def belt_runs() -> tuple[float, float]:
     return ROD_Z - offset, ROD_Z + offset
 
 
+def add_snap_tongue(holder: bpy.types.Object, foot: tuple[float, float], y: tuple[float, float]) -> None:
+    """
+    Joins to the bottom of a holder a tongue that snaps into the foot's top slot, running along the
+    slot over `y` (sheet y): the cable clip's section with its barb under the slot's lips, split by
+    a slit so it springs in. The holder is pressed on and needs no screw; the load on it is its own
+    weight and the sled's, which the foot's top face carries, and the belt's pull across the slot,
+    which the lips hold.
+    """
+    middle = (foot[0] + foot[1]) / 2
+    section = [(middle + across, FOOT_Z[1] + depth) for across, depth in clip_outline()]
+    feeder.join(holder, feeder.mesh_object("_snap_tongue", feeder.extrude_xz(section, y)))
+
+
 def build_sled_drive() -> list[bpy.types.Object]:
     """
-    The sled's drive and the rods: the two 8 mm rods in printed holders on the feet; a NEMA 17
-    with a GT2 pulley on a mount screwed to the right foot's outer face, an L with a floor on the
-    table and two gussets beyond the pulley, clear of the belt, shaft along y; an idler between two
-    holders on the left foot; the belt between them, clamped to the sled; and the homing switch on
-    the left rod holder, whose lever the sled plate's left edge presses at HOME_X, a little beyond
-    its leftmost column position.
+    The sled's drive and the rods: the two 8 mm rods in printed holders on the feet, each snapped into
+    the foot's top slot and clamped by an M3 screw through its outer wall onto the rod, so a rod
+    cannot walk; a NEMA 17 with a GT2 pulley on a mount screwed to the right foot's outer face, an L
+    with a floor on the table and two gussets beyond the pulley, clear of the belt, shaft along y; an
+    idler between two holders on the left foot; the belt between them, clamped to the sled; and the
+    homing switch on the left rod holder, whose lever the sled plate's left edge presses at HOME_X, a
+    little beyond its leftmost column position.
     """
     parts = []
     plain = iter(range(3))
@@ -871,19 +892,17 @@ def build_sled_drive() -> list[bpy.types.Object]:
         for end, foot in (("left", (FRAME_X[0], FRAME_X[0] + PROFILE)), ("right", (FRAME_X[1] - PROFILE, FRAME_X[1]))):
             holder = feeder.mesh_object(
                 "rod_holder_switch" if (index, end) == (0, "left") else f"rod_holder_{next(plain)}",
-                feeder.box(foot, (y - 8.0, y + 8.0), (FOOT_Z[1], ROD_Z + 7.0)),
+                feeder.box(foot, (y - HOLDER_HALF_WIDTH, y + HOLDER_HALF_WIDTH), (FOOT_Z[1], ROD_Z + 7.0)),
             )
             feeder.cut(
                 holder, feeder.cutter("rod_seat", x_cylinder(ROD_DIAMETER / 2 + 0.1, (foot[0] - 1, foot[1] + 1), (y, ROD_Z)))
             )
+            inward = 1 if index == 0 else -1
+            add_snap_tongue(holder, foot, (y - TONGUE_HALF_LENGTH, y + TONGUE_HALF_LENGTH))
+            clamp_y = tuple(sorted((y, y - inward * (HOLDER_HALF_WIDTH + 1.0))))
             feeder.cut(
                 holder,
-                feeder.cutter(
-                    "rod_holder_screw",
-                    feeder.cylinder(
-                        (foot[0] + foot[1]) / 2, y + 5.0 if index == 0 else y - 5.0, (FOOT_Z[1] - 1, ROD_Z + 8.0), BRACKET_SCREW
-                    ),
-                ),
+                feeder.axle_hole("rod_clamp_screw", ((foot[0] + foot[1]) / 2, ROD_Z), clamp_y, ROD_CLAMP_SCREW),
             )
             parts.append(holder)
     half = MOTOR["size"] / 2
@@ -950,10 +969,8 @@ def build_sled_drive() -> list[bpy.types.Object]:
             f"idler_holder_{side}", feeder.box((IDLER_X - 10.0, IDLER_X + 10.0), y, (FOOT_Z[1], ROD_Z + 8.0))
         )
         feeder.cut(idler, feeder.axle_hole("idler_axle", (IDLER_X, ROD_Z), (y[0] - 1.0, y[1] + 1.0), feeder.ROD_CLEARANCE))
-        outer = y[0] + 4.0 if side == "back" else y[1] - 4.0
-        feeder.cut(
-            idler, feeder.cutter("idler_screw", feeder.cylinder(IDLER_X, outer, (FOOT_Z[1] - 1, FOOT_Z[1] + 12.0), BRACKET_SCREW))
-        )
+        middle = sum(y) / 2
+        add_snap_tongue(idler, (IDLER_X - 10.0, IDLER_X + 10.0), (middle - TONGUE_HALF_LENGTH, middle + TONGUE_HALF_LENGTH))
         parts.append(idler)
     low, high = belt_runs()
     for name, z in (("low", low), ("high", high)):
