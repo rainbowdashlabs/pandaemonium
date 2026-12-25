@@ -35,6 +35,9 @@ feeder = load_feeder()
 
 PROFILE = 20.0
 PROFILE_SECTION = {"radius": 2.0, "opening": 5.0, "lip": 1.8, "cavity": 10.2, "depth": 6.1, "floor": 5.6, "bore": 4.3}
+SCREW_M5 = {"head_diameter": 9.5, "head_height": 2.75, "diameter": 4.9, "lengths": (8.0, 10.0, 14.0, 16.0, 20.0, 25.0, 30.0)}
+T_NUT = {"length": 10.0, "width": 9.8, "bottom_width": 6.0, "thickness": 3.5, "gap": 0.05}
+FASTENERS: list[tuple[mathutils.Matrix, float, float]] = []
 FRAME_X = (-40.0, 390.0)
 FRAME_Y = (-8.0, 256.0)
 BEAMS_X = ((-2.0, 18.0), (218.3, 238.3))
@@ -100,6 +103,7 @@ BRACKET_FOOT_Y = (104.0, 144.0)
 BRACKET_PLATE = 4.0
 BRACKET_SCREW = 5.5
 HOLDER_HALF_WIDTH = 8.0
+SLED_MOUNT_FOOT = 5.0
 ROD_CLAMP_SCREW = 2.6
 
 CARD_LENGTH_SLEEVED = 91.0
@@ -201,6 +205,7 @@ BOUGHT_MATERIALS = {
 NOT_PRINTED = (
     "o_ring",
     "profile",
+    "tnut_",
     "nema",
     "coupler",
     "rod_feed",
@@ -372,6 +377,7 @@ def build_cradles() -> list[bpy.types.Object]:
     left = feeder.mesh_object("cradle_left", feeder.box(left_x, ends, (BEAM_Z[0], CRADLE_TOP)))
     corner_hooks(left, (left_x[1] - 0.1, feeder.BASE_X[0] + 8.0), low_y, high_y)
     for y in (80.0, 168.0):
+        register_fastener(face_matrix((BEAMS_X[0][0], y, (BEAM_Z[0] + BEAM_Z[1]) / 2), "-x", "+y"), BEAMS_X[0][0] - left_x[0])
         feeder.cut(
             left,
             feeder.mesh_object(
@@ -399,6 +405,7 @@ def build_cradles() -> list[bpy.types.Object]:
         feeder.join(right, feeder.mesh_object(f"_tab_{name}", feeder.prism(corners, (-CRADLE_PLATE, BEAM_Z[1]))))
     beam_middle = (BEAMS_X[1][0] + BEAMS_X[1][1]) / 2
     for y in (60.0, 188.0):
+        register_fastener(face_matrix((beam_middle, y, BEAM_Z[1]), "+z", "+y"), CRADLE_PLATE)
         feeder.cut(right, feeder.cutter("cradle_screw", feeder.cylinder(beam_middle, y, (-1.0, CRADLE_PLATE + 1), CRADLE_SCREW)))
     return [left, right]
 
@@ -739,6 +746,7 @@ def build_tilt_bracket() -> list[bpy.types.Object]:
         )
     beam_middle = (beam[0] + beam[1]) / 2
     for index, screw_y in enumerate((BRACKET_FOOT_Y[0] + 8.0, BRACKET_FOOT_Y[1] - 8.0)):
+        register_fastener(face_matrix((beam_middle, screw_y, BEAM_Z[0]), "-z", "+y"), BRACKET_PLATE)
         feeder.cut(
             bracket,
             feeder.cutter(
@@ -976,7 +984,7 @@ def build_sled_drive() -> list[bpy.types.Object]:
     plate_y = (motor_y[0] - 5.0, motor_y[0])
     reach = (motor_y[0] - 30.0, motor_y[0])
     mount = feeder.mesh_object("sled_motor_mount", feeder.box((FRAME_X[1], motor_x[1]), plate_y, (FOOT_Z[0], ROD_Z + half)))
-    feeder.join(mount, feeder.mesh_object("_mount_foot", feeder.box((FRAME_X[1], FRAME_X[1] + 5.0), reach, FOOT_Z)))
+    feeder.join(mount, feeder.mesh_object("_mount_foot", feeder.box((FRAME_X[1], FRAME_X[1] + SLED_MOUNT_FOOT), reach, FOOT_Z)))
     feeder.join(
         mount, feeder.mesh_object("_mount_floor", feeder.box((FRAME_X[1], motor_x[1]), reach, (FOOT_Z[0], FOOT_Z[0] + 5.0)))
     )
@@ -997,6 +1005,7 @@ def build_sled_drive() -> list[bpy.types.Object]:
     for hole, at in enumerate(motor_holes((pulley_x, ROD_Z))):
         feeder.cut(mount, feeder.axle_hole(f"sled_motor_screw_{hole}", at, (motor_y[0] - 6.0, motor_y[0] + 1.0), MOTOR["screw"]))
     for hole, y in enumerate((motor_y[0] - 24.0, motor_y[0] - 12.0)):
+        register_fastener(face_matrix((FRAME_X[1], y, (FOOT_Z[0] + FOOT_Z[1]) / 2), "+x", "+y"), SLED_MOUNT_FOOT)
         feeder.cut(
             mount,
             feeder.cutter(
@@ -1119,6 +1128,64 @@ def face_matrix(point: tuple[float, float, float], normal: str, slot: str) -> ma
     return mathutils.Matrix.Translation((point[0], -point[1], point[2])) @ rotation
 
 
+def register_fastener(frame: mathutils.Matrix, plate: float) -> None:
+    """
+    Records an M5 screw with its T-nut, `frame` being the profile face's frame at the hole (local z
+    out of the face, local x along the slot, Blender coordinates) and `plate` the thickness of the
+    printed part the screw head sits on. The screw is the longest standard length whose tip stays
+    above the slot's floor. The hole of the part and the screw come from the same call.
+    """
+    reach = plate + PROFILE_SECTION["depth"] - 0.1
+    FASTENERS.append((frame, plate, max(length for length in SCREW_M5["lengths"] if length <= reach + 1e-6)))
+
+
+def screw_mesh(plate: float, length: float) -> bmesh.types.BMesh:
+    """An M5 pan-head screw in the frame of its face: the head on `plate`, the shank running down into the slot."""
+    mesh = bmesh.new()
+    head_height = SCREW_M5["head_height"]
+    for radius, depth, middle in (
+        (SCREW_M5["head_diameter"] / 2, head_height, plate + head_height / 2),
+        (SCREW_M5["diameter"] / 2, length, plate - length / 2),
+    ):
+        made = bmesh.ops.create_cone(mesh, cap_ends=True, segments=24, radius1=radius, radius2=radius, depth=depth)
+        bmesh.ops.translate(mesh, vec=(0.0, 0.0, middle), verts=made["verts"])
+    return mesh
+
+
+def tnut_mesh() -> bmesh.types.BMesh:
+    """
+    A T-nut in the frame of its face: a block just behind the slot's lips, 0.05 mm clear of them, as
+    wide as the cavity at its top and narrowing downwards along the cavity's slanting walls.
+    """
+    mesh = bmesh.new()
+    top = -PROFILE_SECTION["lip"] - T_NUT["gap"]
+    bottom = top - T_NUT["thickness"]
+    corners = (
+        (T_NUT["width"] / 2, top),
+        (T_NUT["bottom_width"] / 2, bottom),
+        (-T_NUT["bottom_width"] / 2, bottom),
+        (-T_NUT["width"] / 2, top),
+    )
+    verts = [
+        mesh.verts.new((along, across, height))
+        for along in (-T_NUT["length"] / 2, T_NUT["length"] / 2)
+        for across, height in corners
+    ]
+    bmesh.ops.convex_hull(mesh, input=verts)
+    return mesh
+
+
+def build_fasteners() -> list[bpy.types.Object]:
+    """The screws and T-nuts recorded by `register_fastener`, bought parts left out of the export."""
+    parts = []
+    for index, (frame, plate, length) in enumerate(FASTENERS):
+        for name, mesh in ((f"screw_m5x{length:g}_{index}", screw_mesh(plate, length)), (f"tnut_{index}", tnut_mesh())):
+            part = bought(name, mesh, "steel")
+            part.data.transform(frame)
+            parts.append(part)
+    return parts
+
+
 def flat_plate(
     name: str,
     x: tuple[float, float],
@@ -1152,6 +1219,11 @@ def build_frame_joints() -> list[bpy.types.Object]:
         corners.append(((BEAMS_X[0][0], middle[side], RAIL_Z[1]), "-x", 1))
         corners.append(((BEAMS_X[1][1], middle[side], RAIL_Z[1]), "+x", 1))
     parts = [placed(f"corner_bracket_{index}", bracket_mesh(), frame_matrix(*corner)) for index, corner in enumerate(corners)]
+    up_leg = mathutils.Matrix(((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))).transposed().to_4x4()
+    for corner in corners:
+        origin = frame_matrix(*corner)
+        register_fastener(origin @ mathutils.Matrix.Translation((PROFILE / 2, 0.0, 0.0)), BRACKET["thickness"])
+        register_fastener(origin @ mathutils.Matrix.Translation((0.0, 0.0, PROFILE / 2)) @ up_leg, BRACKET["thickness"])
     rail_middle = (RAIL_Z[0] + RAIL_Z[1]) / 2
     thick = JOINT_PLATE["thickness"]
     for index, (end, side) in enumerate((("left", "back"), ("left", "front"), ("right", "back"), ("right", "front"))):
@@ -1160,6 +1232,9 @@ def build_frame_joints() -> list[bpy.types.Object]:
         x = tuple(sorted((post[0] if end == "left" else post[1], (post[1] if end == "left" else post[0]) + inward * PROFILE)))
         y = (back[0] - thick, back[0]) if side == "back" else (front[1], front[1] + thick)
         holes = [((post[0] + post[1]) / 2, 0.0, rail_middle), ((post[0] + post[1]) / 2 + inward * PROFILE, 0.0, rail_middle)]
+        face_y = back[0] if side == "back" else front[1]
+        for (hole_x, _, hole_z), slot in zip(holes, ("+z", "+x")):
+            register_fastener(face_matrix((hole_x, face_y, hole_z), "-y" if side == "back" else "+y", slot), thick)
         parts.append(flat_plate(f"rail_plate_{index}", x, y, RAIL_Z, holes, "y"))
     for index, (x_face, side) in enumerate(
         ((FRAME_X[0], "back"), (FRAME_X[0], "front"), (FRAME_X[1], "back"), (FRAME_X[1], "front"))
@@ -1168,6 +1243,8 @@ def build_frame_joints() -> list[bpy.types.Object]:
         x = tuple(sorted((x_face, x_face + outward * thick)))
         y = back if side == "back" else front
         holes = [(0.0, (y[0] + y[1]) / 2, FOOT_Z[0] + PROFILE / 2), (0.0, (y[0] + y[1]) / 2, FOOT_Z[1] + PROFILE / 2)]
+        for (_, hole_y, hole_z), slot in zip(holes, ("+y", "+z")):
+            register_fastener(face_matrix((x_face, hole_y, hole_z), "-x" if x_face == FRAME_X[0] else "+x", slot), thick)
         parts.append(flat_plate(f"joint_plate_{index}", x, y, (FOOT_Z[0], FOOT_Z[0] + 2 * PROFILE), holes, "x"))
     return parts
 
@@ -1199,6 +1276,7 @@ def build_electronics_box() -> list[bpy.types.Object]:
     )
     foot_middle = (FOOT_Z[0] + FOOT_Z[1]) / 2
     for index, y in enumerate((BOX_Y[0] + 12.0, BOX_Y[1] - 12.0)):
+        register_fastener(face_matrix((back_face, y, foot_middle), "+x", "+y"), BOX_WALL)
         feeder.cut(
             box,
             feeder.cutter(
@@ -1374,6 +1452,7 @@ def build_unlifted() -> dict[str, list[bpy.types.Object]]:
     """Builds every part in the lever feeder's coordinates, before the lift."""
     feeder.clear_scene()
     feeder.setup_units()
+    FASTENERS.clear()
     parts = {"base": feeder.build_base(additions=sorter_base_additions()), **feeder.build_shared()}
     hood = bpy.data.objects["hood"]
     parts["gloss_led"] = [add_gloss_led_holder(hood)]
@@ -1381,6 +1460,7 @@ def build_unlifted() -> dict[str, list[bpy.types.Object]]:
     parts["frame"] = build_frame()
     parts.update({"tilt": build_tilt_board() + build_tilt_bracket(), "sled": build_sled(), "sled_drive": build_sled_drive()})
     parts.update({"joints": build_frame_joints(), "electronics": build_electronics_box(), "clips": build_cable_clips()})
+    parts["fasteners"] = build_fasteners()
     return parts
 
 

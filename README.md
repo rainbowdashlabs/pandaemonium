@@ -271,7 +271,7 @@ script plus its own parts and writes the print files to `hardware/card-sorter/pr
   - 4 × 159 mm posts;
   - 2 × 390 mm rails;
   - 2 × 264 mm beams.
-- **Frame fasteners:** 34 × M5 × 10 pan-head screws with 34 M5 T-nuts for the 5 mm slot (buy a few of each in reserve). The 4 and 5 mm thick plates leave 3 to 4 mm of thread in the T-nut, which is all its thickness takes, so a longer screw gains nothing. M5 × 8 is too short.
+- **Frame fasteners:** 32 × M5 × 10 and 2 × M5 × 8 pan-head screws (the short ones go through the electronics box's 2.4 mm wall; a longer screw would reach the slot's floor) with 34 M5 T-nuts for the 5 mm slot, plus a few of each in reserve. The 4 and 5 mm thick plates leave 3 to 4 mm of thread in the T-nut, which is all its thickness takes, so a longer screw gains nothing. M5 × 8 is too short for them.
 - **Motors:** 2 × NEMA 17 pancake motors, 42 × 42 × 23.5 mm with a 21 mm shaft, for the wheels; 1 × NEMA 17, 42 × 42 × 38 mm with a 24 mm shaft, for the sled; 2 flexible couplers 5 → 3 mm; 1 servo MG90S or MF90 with its horns and screws.
 - **Sled:**
   - 2 × 8 mm rods, 430 mm long;
