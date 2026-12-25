@@ -34,6 +34,7 @@ def load_feeder():
 feeder = load_feeder()
 
 PROFILE = 20.0
+PROFILE_SECTION = {"radius": 2.0, "opening": 5.0, "lip": 1.8, "cavity": 10.2, "depth": 6.1, "floor": 5.6, "bore": 4.3}
 FRAME_X = (-40.0, 390.0)
 FRAME_Y = (-8.0, 256.0)
 BEAMS_X = ((-2.0, 18.0), (218.3, 238.3))
@@ -263,9 +264,70 @@ def weld(part: bpy.types.Object) -> None:
     mesh.free()
 
 
+def profile_outline() -> list[tuple[float, float]]:
+    """The 20 mm square of the profile's section with its corners rounded, around the origin."""
+    half, radius = PROFILE / 2, PROFILE_SECTION["radius"]
+    points = []
+    for corner_x, corner_y, start in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)):
+        for step in range(7):
+            angle = math.radians(start + 15 * step)
+            points.append((corner_x * (half - radius) + radius * math.cos(angle), corner_y * (half - radius) + radius * math.sin(angle)))
+    return points
+
+
+def profile_slot_outline(turns: int) -> list[tuple[float, float]]:
+    """
+    One T-slot of the profile's section, opening to the top face and turned by `turns` quarter
+    turns: the narrow opening through the lips, the wide cavity behind them and the floor that
+    narrows to it.
+    """
+    half, lip, depth = PROFILE / 2, PROFILE_SECTION["lip"], PROFILE_SECTION["depth"]
+    opening, cavity, floor = PROFILE_SECTION["opening"] / 2, PROFILE_SECTION["cavity"] / 2, PROFILE_SECTION["floor"] / 2
+    slot = [
+        (-opening, half + 1.0),
+        (-opening, half - lip),
+        (-cavity, half - lip),
+        (-floor, half - depth),
+        (floor, half - depth),
+        (cavity, half - lip),
+        (opening, half - lip),
+        (opening, half + 1.0),
+    ]
+    for _ in range(turns):
+        slot = [(-v, u) for u, v in slot]
+    return slot
+
+
 def profile(name: str, x: tuple[float, float], y: tuple[float, float], z: tuple[float, float]) -> bpy.types.Object:
-    """A 2020 aluminium profile, cut to length, as a plain bar."""
-    return bought(f"profile_{name}", feeder.box(x, y, z), "aluminium")
+    """
+    A 2020 aluminium profile with a 5 mm slot, cut to length: the rounded square with a T-slot on
+    each face and the bore in the middle, running along the longest of the three spans. The opening,
+    the bore and the corner radius come from the shop's drawing; lip, cavity width, depth and floor are
+    assumed and are to be measured on a piece of the profile.
+    """
+    spans = {"x": x, "y": y, "z": z}
+    axis = max(spans, key=lambda key: spans[key][1] - spans[key][0])
+    assert spans[axis][1] - spans[axis][0] > PROFILE, f"profile {name} is not longer than its section"
+    centre = {key: (span[0] + span[1]) / 2 for key, span in spans.items()}
+    start, end = spans[axis]
+    across = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}[axis]
+
+    def solid(section: list[tuple[float, float]], reach: float):
+        placed = [(centre[across[0]] + u, centre[across[1]] + v) for u, v in section]
+        span = (start - reach, end + reach)
+        if axis == "x":
+            return feeder.extrude_yz(placed, span)
+        if axis == "y":
+            return feeder.extrude_xz(placed, span)
+        return feeder.prism(placed, span)
+
+    part = bought(f"profile_{name}", solid(profile_outline(), 0.0), "aluminium")
+    for turns in range(4):
+        feeder.cut(part, feeder.cutter("profile_slot", solid(profile_slot_outline(turns), 1.0)))
+    bore = feeder.circle_outline((0.0, 0.0), PROFILE_SECTION["bore"] / 2, 24)
+    feeder.cut(part, feeder.cutter("profile_bore", solid(bore, 1.0)))
+    feeder.keep_own_material(part)
+    return part
 
 
 def build_frame() -> list[bpy.types.Object]:
