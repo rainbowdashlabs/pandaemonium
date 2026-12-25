@@ -75,21 +75,22 @@ TILT_HUB = 8.0
 TILT_FLANGE = 22.0
 TILT_FLANGE_THICKNESS = 3.0
 TILT_HUB_X = (feeder.OUTPUT_EDGE_X - 0.5 - TILT_FLANGE_THICKNESS, 211.0)
-HORN = {"diameter": 20.0, "thickness": 2.0, "screw_circle": 7.0}
+HORN = {"length": 21.5, "arm_width": 4.5, "hub": 8.0, "thickness": 2.0, "screw_radius": 8.4}
 STOP = {"x": (209.5, TILT_X[1]), "height": 8.0, "seat": 0.8}
 GROOVES = {"depth": 0.6, "width": 1.2, "pitch": 8.0}
 FINS = {"gap": 0.5, "x": (feeder.OUTPUT_EDGE_X + 0.5, 209.0), "bottom": 0.5, "root": 5.0}
-HORN_SCREW_ANGLES = (200.0, 250.0, 290.0, 340.0)
 SERVO = {
     "length": 22.8,
     "width": 12.2,
     "height": 22.5,
-    "output": 5.5,
+    "output": 5.8,
+    "shaft_tip": 10.2,
     "tab_span": 32.5,
     "tab_height": 2.5,
     "tab_from_top": 4.5,
     "shaft_from_end": 6.0,
 }
+SHAFT_POCKET = {"diameter": 6.0, "margin": 0.6}
 PIN = {"diameter": 3.0, "bore": 2.5, "depth": 8.0}
 PIVOT_POST_X = (TILT_X[1] + 0.5, 214.0)
 SPINE_Y = (118.0, 130.0)
@@ -527,9 +528,9 @@ def build_tilt_board() -> list[bpy.types.Object]:
     across the board in the tipping direction let the card glide sideways when the board tips and
     keep it from turning as it lands. The board prints with its face on the bed, so the stop is
     printed on its own. A hub along x around the pivot carries it: it reaches left
-    under the deck, where its flange, no higher than the plate's top, is screwed to the servo's horn
-    below the pivot, so neither stands where a card lands; at the other end a bore takes the pin
-    screw in the bracket's post.
+    under the deck, where its flange, no higher than the plate's top, is pocketed for the tip of the servo's
+    shaft and screwed to its horn along the pivot line, so neither stands where a card lands; at the other
+    end a bore takes the pin screw in the bracket's post.
     """
     y, z = TILT_PIVOT
     top = z + TILT_HUB / 2
@@ -574,6 +575,13 @@ def build_tilt_board() -> list[bpy.types.Object]:
         )
         groove += GROOVES["pitch"]
     feeder.cut(board, feeder.cutter("tilt_pin", x_cylinder(PIN["bore"] / 2, (TILT_X[1] - PIN["depth"], TILT_X[1] + 1.0), (y, z))))
+    feeder.cut(
+        board,
+        feeder.cutter(
+            "shaft_pocket",
+            x_cylinder(SHAFT_POCKET["diameter"] / 2, (TILT_HUB_X[0] - 1.0, TILT_HUB_X[0] + shaft_pocket_depth()), (y, z)),
+        ),
+    )
     for index, (hole_y, hole_z) in enumerate(horn_screws()):
         feeder.cut(
             board,
@@ -586,12 +594,17 @@ def build_tilt_board() -> list[bpy.types.Object]:
 
 
 def horn_screws() -> list[tuple[float, float]]:
-    """The horn's screw holes (sheet y, z) that join it to the board's flange, all below the pivot."""
+    """
+    The horn's screw holes (sheet y, z) that join it to the board's flange: one on each arm of the
+    double-armed horn, which lies along y on the pivot line, so none stands above the flange's top.
+    """
     y, z = TILT_PIVOT
-    return [
-        (y + HORN["screw_circle"] * math.cos(math.radians(angle)), z + HORN["screw_circle"] * math.sin(math.radians(angle)))
-        for angle in HORN_SCREW_ANGLES
-    ]
+    return [(y - HORN["screw_radius"], z), (y + HORN["screw_radius"], z)]
+
+
+def shaft_pocket_depth() -> float:
+    """How deep the flange is pocketed for the servo shaft's tip, which stands out of the horn's far face."""
+    return SERVO["shaft_tip"] - SERVO["output"] - HORN["thickness"] + SHAFT_POCKET["margin"]
 
 
 def pose_tilt(board: bpy.types.Object, degrees: float) -> None:
@@ -666,10 +679,16 @@ def build_tilt_bracket() -> list[bpy.types.Object]:
         )
     weld(bracket)
     servo = bought("servo_tilt", feeder.box(servo_x, servo_y, servo_z), "steel")
-    output = bought("servo_tilt_output", x_cylinder(2.5, (servo_x[1], servo_x[1] + SERVO["output"]), (y, z)), "steel")
+    output = bought("servo_tilt_output", x_cylinder(2.5, (servo_x[1], servo_x[1] + SERVO["shaft_tip"]), (y, z)), "steel")
+    horn_x = (TILT_HUB_X[0] - HORN["thickness"], TILT_HUB_X[0])
     horn = bought(
-        "servo_tilt_horn", x_cylinder(HORN["diameter"] / 2, (TILT_HUB_X[0] - HORN["thickness"], TILT_HUB_X[0]), (y, z)), "black"
+        "servo_tilt_horn",
+        feeder.box(
+            horn_x, (y - HORN["length"] / 2, y + HORN["length"] / 2), (z - HORN["arm_width"] / 2, z + HORN["arm_width"] / 2)
+        ),
+        "black",
     )
+    feeder.join(horn, feeder.mesh_object("_horn_hub", x_cylinder(HORN["hub"] / 2, horn_x, (y, z))))
     pin = bought(
         "screw_tilt_pin",
         x_cylinder(PIN["diameter"] / 2 - 0.05, (TILT_X[1] - PIN["depth"] + 0.5, PIVOT_POST_X[1] + 2.0), (y, z)),
