@@ -256,9 +256,9 @@ script plus its own parts and writes the print files to `hardware/card-sorter/pr
 | `sled_clamp.stl` | PETG | 4 | |
 | `sled_belt_clamp.stl`, `sled_belt_strip.stl` | PETG | 1 each | |
 | `bin.stl` | PLA | 6 | |
-| `rod_holder.stl` | PETG | 3 | snaps into the foot's top slot; print it upside down as exported |
-| `rod_holder_switch.stl` | PETG | 1 | as `rod_holder.stl` |
-| `idler_holder_back.stl`, `idler_holder_front.stl` | PETG | 1 each | snap into the foot's top slot |
+| `rod_holder_switch.stl`, `rod_holder_left.stl`, `rod_holder_right.stl` | PETG | 1 each | block with a blind seat for the rod, closed by a cap outside the foot, and a flat tab for one M5 screw; prints as exported, the seat's arch may need a little support |
+| `rod_holder_through.stl` | PETG | 1 | the back holder of the right foot: a through seat, closed by the electronics box's wall; same tab |
+| `idler_holder_back.stl`, `idler_holder_front.stl` | PETG | 1 each | snap into the foot's top slot; print upside down as exported |
 | `sled_motor_mount.stl` | PETG | 1 | |
 | `corner_bracket.stl` | PETG | 4 | |
 | `rail_plate.stl`, `joint_plate.stl` | PETG | 4 each | |
@@ -271,10 +271,10 @@ script plus its own parts and writes the print files to `hardware/card-sorter/pr
   - 4 × 159 mm posts;
   - 2 × 390 mm rails;
   - 2 × 264 mm beams.
-- **Frame fasteners:** 32 × M5 × 10 and 2 × M5 × 8 pan-head screws (the short ones go through the electronics box's 2.4 mm wall; a longer screw would reach the slot's floor) with 34 M5 T-nuts for the 5 mm slot, plus a few of each in reserve. The 4 and 5 mm thick plates leave 3 to 4 mm of thread in the T-nut, which is all its thickness takes, so a longer screw gains nothing. M5 × 8 is too short for them.
+- **Frame fasteners:** 34 × M5 × 10 pan-head screws, 2 × M5 × 10 countersunk (DIN 7991, for the sled motor mount, so their heads stay clear of the motor screws) and 2 × M5 × 8 pan-head screws (through the electronics box's 2.4 mm wall; a longer screw would reach the slot's floor), with 38 M5 T-nuts for the 5 mm slot, plus a few of each in reserve. The 4 and 5 mm thick plates leave 3 to 4 mm of thread in the T-nut, which is all its thickness takes, so a longer screw gains nothing. M5 × 8 is too short for them.
 - **Motors:** 2 × NEMA 17 pancake motors, 42 × 42 × 23.5 mm with a 21 mm shaft, for the wheels; 1 × NEMA 17, 42 × 42 × 38 mm with a 24 mm shaft, for the sled; 2 flexible couplers 5 → 3 mm; 1 servo MG90S or MF90 with its horns and screws.
 - **Sled:**
-  - 2 × 8 mm rods, 430 mm long;
+  - 2 × 8 mm rods, 430 mm long (the holders' closed ends stand 432 mm apart, 1 mm of play on each side);
   - 4 × LM8UU linear bearings;
   - a GT2 belt 6 mm wide, about 950 mm, a 20-tooth GT2 pulley for 5 mm and a smooth GT2 idler for 3 mm on an M3 × 40 screw.
 - **Switch:** a microswitch with lever (20 × 6.5 × 10 mm) as the sled's home switch, with 2 × M2 × 10 screws.
@@ -285,17 +285,16 @@ script plus its own parts and writes the print files to `hardware/card-sorter/pr
   - 3 × M3 × 10 with low heads (DIN 7984) for the motor mount on the base, with their nuts in the base;
   - 4 × M3 × 10 with low heads for the hood's posts;
   - 12 × M3 × 8 for the three motors;
-  - 4 × M3 × 8 clamping the rods in their holders, self-cutting into the holders' 2.6 mm holes;
   - countersunk (DIN 7991) with nuts for the sled: 8 × M3 × 16 for the clamps and 2 × M3 × 12 for the belt clamp and its strip;
   - 1 × M3 × 12 as the tilt board's pin;
   - 4 × M3 × 8 for the box lid, cut into the posts' 2.5 mm holes.
-- **Small screws:** 2 × M2 × 6 self-tapping for the servo horn on the board's flange, 4 × M2.5 × 6 for the perfboard on its standoffs.
+- **Small screws:** 4 × M2 × 6 self-tapping (2 for the servo horn on the board's flange, 2 for the servo's tabs; the servo's pack carries them), 4 × M2.5 × 6 for the perfboard on its standoffs.
 - **Electronics:** see "Electronics and firmware" below.
 
 **Assembly:**
 - **Frame:**
   - posts on the feet, with a joint plate on the outer end face of each;
-  - rails between the posts at the top, with a rail plate on the outer face across each rail end and its post;
+  - rails between the posts at the top, with a rail plate on the outer face across each rail end and its post; build the left end (foot, posts, joint plates) with the rails first and the right end last, so the rods can be fitted between them (see "Sled");
   - beams across the rails, with a corner bracket on each beam's outer side.
   - Everything sits on outer faces, so nothing reaches into the bins' way out.
 - **Base:** stand it on the beams. Screw the left cradle into the left beam's outer slot and the right cradle onto the right beam's top slot, so their corner hooks hold the base.
@@ -303,12 +302,12 @@ script plus its own parts and writes the print files to `hardware/card-sorter/pr
   - the wheels on the threaded rods as on the feeder;
   - the motor mount on the base's front wall, with the bracket's three screws;
   - the couplers, then the motors from the front.
-- **Tilt board:** assemble the board, its pin screw and the bracket off the machine, then screw the bracket under the right beam. Once it is in place, the pin screw is out of reach. Screw the servo into its cradle. Cut each arm of the double-armed horn to 10.75 mm from the hub's centre (21.5 mm overall) with side cutters and put it on the shaft along the board's pivot line. The shaft's tip stands out of the horn into the flange's pocket, and two M2 × 6 screws join horn and flange. Use the flange's two holes as a drill guide for 1.5 mm pilot holes in the horn where its own holes do not line up.
+- **Tilt board:** assemble the board, its pin screw and the bracket off the machine, then screw the bracket under the right beam. Once it is in place, the pin screw is out of reach. Cut each arm of the double-armed horn to 10.75 mm from the hub's centre (21.5 mm overall) with side cutters and screw it to the board's flange on the bench, with two M2 × 6 screws from the horn side; use the flange's two holes as a drill guide for 1.5 mm pilot holes in the horn where its own holes do not line up. Then screw the servo into its cradle and push the horn onto the shaft along the board's pivot line; the shaft's tip stands out of the horn into the flange's pocket, and the spline holds the board.
 - **Sled:**
-  - rod holders pressed into the feet's top slots, the one with the switch at the back left; each rod is pushed through its two holders and clamped with an M3 × 8 screw through the outer wall of each holder;
+  - rod holders on the feet, the one with the switch at the back left, each screwed to the foot's top slot with one M5 screw through its tab: fit the left ones first and push each rod into its left holder's blind seat; then bring the right end of the frame onto the rails and the rods, so the rod at the front slides into the right holder's seat and the rod at the back into the through seat, which the electronics box closes when it is screwed on; each rod then sits between two closed ends and cannot walk (1 mm of play on each side; at the back of the right foot the rod ends against the box's wall);
   - rods through the clamps with their bearings;
   - clamps under the sled plate, each bearing between the clamp's end walls, with countersunk screws from the pockets and nuts in the clamps' undersides;
-  - the idler between its holders on the left foot, which snap into the slot like the rod holders;
+  - the idler between its holders on the left foot, which snap into the slot;
   - the sled motor on its mount outside the right foot;
   - the belt around pulley and idler, its two ends laid teeth up into the belt clamp's groove and pressed in by the strip below it.
 - **Bins:** they sit in the sled's pockets. In every sled position each one comes out to the front or the back when lifted over its pocket's edge, and the slot in its outer wall reaches under the stack.
@@ -320,7 +319,7 @@ script plus its own parts and writes the print files to `hardware/card-sorter/pr
   - everything else along the back rail, then down the right back post.
   - Before the lid goes on, lay the cables into the notches in the top.
 
-**Before the first print:** print one cable clip and one rod holder and press them into a piece of profile: the barb has to snap in behind the slot's lips and hold. Test the drop with cardboard. Hold a plate at 30° over a box 100 mm deep and check that a card in a sleeve slides off it into the box without wedging against the far wall.
+**Before the first print:** print one cable clip and one idler holder and press them into a piece of profile: the barb has to snap in behind the slot's lips and hold. Test the drop with cardboard. Hold a plate at 30° over a box 100 mm deep and check that a card in a sleeve slides off it into the box without wedging against the far wall.
 
 **How a card lands:**
 - Two guide fins in the output bay, part of the base, on both sides of the drop, keep a falling card straight.
