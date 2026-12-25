@@ -998,6 +998,7 @@ def build_sled_drive() -> list[bpy.types.Object]:
     beyond the pulley, clear of the belt, shaft along y; an idler between two holders on the left foot;
     the belt between them, clamped to the sled; and the homing switch on the left rod holder, whose
     lever the sled plate's left edge presses at HOME_X, a little beyond its leftmost column position.
+    """
     parts = []
     for index, y in enumerate(ROD_Y):
         parts.append(bought(f"rod_sled_{index}", x_cylinder(ROD_DIAMETER / 2, FRAME_X, (y, ROD_Z)), "steel"))
