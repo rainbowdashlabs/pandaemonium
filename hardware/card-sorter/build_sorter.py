@@ -12,6 +12,7 @@ printable files to print/.
 
 import importlib.util
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -144,7 +145,8 @@ SLED_X_LENGTH = BIN_COLUMNS * BIN_PITCH + 2 * SLED_MARGIN
 
 ROD_DIAMETER = 8.0
 ROD_Y = (30.0, 218.0)
-LINEAR_BEARING = {"diameter": 15.0, "length": 24.0}
+LINEAR_BEARING = {"diameter": 15.0, "length": 24.0, "bore": 8.1}
+BEARING_623 = {"diameter": 10.0, "bore": 3.1, "width": 4.0}
 BEARING_WALL = 2.5
 SLED_PLATE = 5.0
 ROD_ABOVE_FOOT = 11.0
@@ -220,6 +222,7 @@ NOT_PRINTED = (
     "profile",
     "tnut_",
     "nut_",
+    "bearing_",
     "nema",
     "coupler",
     "rod_feed",
@@ -491,6 +494,32 @@ def build_motor_mount() -> list[bpy.types.Object]:
         feeder.cut(mount, feeder.axle_hole(f"mount_access_{index}", at, (front_plate[0] - 1, front_plate[1] + 1), 6.5))
     weld(mount)
     return [mount]
+
+
+def bearing(name: str, outer: bmesh.types.BMesh, bore: bmesh.types.BMesh) -> bpy.types.Object:
+    """A bought ring bearing from its outer cylinder, with the bore cut through it."""
+    made = bought(name, outer, "steel")
+    feeder.cut(made, feeder.cutter("bearing_bore", bore))
+    feeder.keep_own_material(made)
+    return made
+
+
+def build_wheel_bearings() -> list[bpy.types.Object]:
+    """
+    The 623ZZ bearings of the wheel axles in the base: per axle one in the block under the deck, against
+    the bottom of its seat, and one in the front wall's boss, flush with the wall's outer face.
+    """
+    front = feeder.BASE_Y[1]
+    width = BEARING_623["width"]
+    parts = []
+    for kind, block_y in (("feed", feeder.FEED_BLOCK_Y), ("field", feeder.FIELD_BLOCK_Y)):
+        centre = feeder.axle(kind)
+        for side, y in (("block", (block_y[0] + 1.0, block_y[0] + 1.0 + width)), ("boss", (front - width, front))):
+            outer = feeder.extrude_xz(feeder.circle_outline(centre, BEARING_623["diameter"] / 2, 48), y)
+            bore_circle = feeder.circle_outline(centre, BEARING_623["bore"] / 2, 32)
+            bore = feeder.extrude_xz(bore_circle, (y[0] - 1.0, y[1] + 1.0))
+            parts.append(bearing(f"bearing_623_{kind}_{side}", outer, bore))
+    return parts
 
 
 def build_motors() -> list[bpy.types.Object]:
@@ -825,6 +854,7 @@ def build_sled() -> list[bpy.types.Object]:
             )
             feeder.cut(plate, feeder.cutter(f"pocket_{row}_{column}", feeder.box(*pocket, (BIN_BOTTOM, SLED_TOP + 1.0))))
     radius = LINEAR_BEARING["diameter"] / 2
+    linear = []
     half = radius + BEARING_WALL + CLAMP_SIDE
     parts = []
     for rod_y in ROD_Y:
@@ -836,6 +866,14 @@ def build_sled() -> list[bpy.types.Object]:
                 f"sled_clamp_{len(parts)}", feeder.box(outer, (rod_y - half, rod_y + half), (bottom, plate_z[0]))
             )
             feeder.cut(clamp, feeder.cutter("bearing", x_cylinder(radius + 0.1, span, (rod_y, ROD_Z))))
+            bore = feeder.circle_outline((rod_y, ROD_Z), LINEAR_BEARING["bore"] / 2, 32)
+            linear.append(
+                bearing(
+                    f"bearing_lm8uu_{len(linear)}",
+                    feeder.extrude_yz(feeder.circle_outline((rod_y, ROD_Z), radius, 48), span),
+                    feeder.extrude_yz(bore, (span[0] - 1.0, span[1] + 1.0)),
+                )
+            )
             feeder.cut(
                 clamp, feeder.cutter("rod_pass", x_cylinder(ROD_DIAMETER / 2 + 1.0, (outer[0] - 1, outer[1] + 1), (rod_y, ROD_Z)))
             )
@@ -847,6 +885,7 @@ def build_sled() -> list[bpy.types.Object]:
             for side in (-1, 1):
                 screw_from_above(plate, [clamp], middle_x, rod_y + side * CLAMP_SCREW_OFFSET, bottom)
             parts.append(clamp)
+    parts += linear
     middle = (sled[0] + sled[1]) / 2
     belt_bottom = belt_runs()[1] - BELT_THICKNESS / 2
     belt_y = (BELT_Y[0] + BELT_Y[1]) / 2
@@ -1327,6 +1366,22 @@ def build_small_screws() -> list[bpy.types.Object]:
     return parts
 
 
+def bought_part_counts() -> dict[str, int]:
+    """
+    How many of each bought screw, nut and bearing the scene holds, keyed by the part's name without
+    its running number (for bearings without the position), to compare with the README's list.
+    """
+    counts: dict[str, int] = {}
+    for part in bpy.data.objects:
+        screw_or_nut = re.match(r"^((?:screw|nut)_.*?)_\d+$|^(tnut)_\d+$", part.name)
+        bearing_kind = re.match(r"^(bearing_[a-z0-9]+)_", part.name)
+        match = screw_or_nut or bearing_kind
+        if match:
+            key = next(group for group in match.groups() if group)
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
 def flat_plate(
     name: str,
     x: tuple[float, float],
@@ -1601,6 +1656,7 @@ def build_unlifted() -> dict[str, list[bpy.types.Object]]:
     hood = bpy.data.objects["hood"]
     parts["gloss_led"] = [add_gloss_led_holder(hood)]
     parts.update({"cradles": build_cradles(), "motor_mount": build_motor_mount(), "motors": build_motors()})
+    parts["bearings"] = build_wheel_bearings()
     parts["frame"] = build_frame()
     parts.update({"tilt": build_tilt_board() + build_tilt_bracket(), "sled": build_sled(), "sled_drive": build_sled_drive()})
     parts.update({"joints": build_frame_joints(), "electronics": build_electronics_box(), "clips": build_cable_clips()})
@@ -1618,3 +1674,5 @@ def build() -> dict[str, list[bpy.types.Object]]:
 if __name__ == "__main__":
     build()
     feeder.export_parts(HERE / "print", PRINT_TURNS, NOT_PRINTED, (*feeder.PRINT_DUPLICATES, *PRINT_DUPLICATES))
+    for name, count in sorted(bought_part_counts().items()):
+        print(f"{count:3d} x {name}")

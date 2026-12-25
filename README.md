@@ -241,7 +241,7 @@ frame of 2020 aluminium profiles:
 - below it, a sled with two rows of three bins that a third stepper moves sideways.
 
 `blender -b -P hardware/card-sorter/build_sorter.py` builds the machine from the feeder's build
-script plus its own parts and writes the print files to `hardware/card-sorter/print/`.
+script plus its own parts and writes the print files to `hardware/card-sorter/print/`. It also lists how many screws, nuts, T-nuts and bearings the model holds, to compare with the bought parts below.
 
 **Printing** (0.2 mm layers; every file is already in its printing position):
 
